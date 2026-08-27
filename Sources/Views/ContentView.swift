@@ -286,6 +286,7 @@ struct ContentView: View {
             embedArtwork: prefs.embedArtwork,
             wholePlaylist: info.isPlaylist && wholePlaylist,
             destination: prefs.destination,
+            cookies: prefs.cookieSource,
             displayTitle: info.title,
             displaySubtitle: info.subtitle,
             thumbnailURL: info.thumbnailURL)

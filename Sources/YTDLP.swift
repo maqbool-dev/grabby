@@ -22,6 +22,16 @@ enum YTDLP {
     private static let postProcessTemplate =
         "postprocess:\(postProcessMarker)%(progress.status)s|%(progress.postprocessor)s"
 
+    /// YouTube's default player client drops the 1440p and 2160p streams as soon
+    /// as a signed-in session is in play, and the URLs it does hand out for large
+    /// files stop serving partway through with a 403. Adding the embedded-player
+    /// client to the list puts the high-resolution formats back and returns URLs
+    /// that survive a full download. Scoped to the youtube extractor, so every
+    /// other site ignores it.
+    static let youtubeClientArgs = [
+        "--extractor-args", "youtube:player_client=default,web_embedded",
+    ]
+
     // MARK: - Tool resolution
 
     static func ytdlpPath(preferring override: String) -> String? {
@@ -64,7 +74,7 @@ enum YTDLP {
             "--no-warnings",
             "--ignore-config",
             "--socket-timeout", "20",
-        ]
+        ] + youtubeClientArgs
         if cookies != .none {
             arguments += ["--cookies-from-browser", cookies.rawValue]
         }
@@ -118,7 +128,7 @@ enum YTDLP {
         url: String, tool: String, cookies: CookieSource
     ) async throws -> RawInfo {
         var arguments = ["-J", "--no-playlist", "--no-warnings", "--ignore-config",
-                         "--socket-timeout", "20"]
+                         "--socket-timeout", "20"] + youtubeClientArgs
         if cookies != .none { arguments += ["--cookies-from-browser", cookies.rawValue] }
         arguments.append(url)
 
@@ -181,11 +191,15 @@ enum YTDLP {
             "--socket-timeout", "20",
             "--embed-metadata",
             "-P", request.destination,
-        ]
+        ] + youtubeClientArgs
 
         if let ffmpeg {
             // Point at the directory: yt-dlp needs ffprobe alongside ffmpeg.
             arguments += ["--ffmpeg-location", (ffmpeg as NSString).deletingLastPathComponent]
+        }
+
+        if request.cookies != .none {
+            arguments += ["--cookies-from-browser", request.cookies.rawValue]
         }
 
         arguments += request.wholePlaylist ? ["--yes-playlist"] : ["--no-playlist"]

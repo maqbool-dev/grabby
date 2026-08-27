@@ -159,9 +159,23 @@ scratch up to 4 times, backing off 3s, 6s, 9s, and the queue row shows
 Failures that are genuinely permanent — "Video unavailable", "Private video",
 "Sign in to confirm your age" — are not retried, and fail immediately.
 
-If all four attempts fail, wait a minute and try again, or set
-Settings → *Sign in with cookies from* to a browser you're logged into, which
-makes YouTube far less likely to refuse.
+### Large files stopping partway with a 403
+
+A download that runs to some tens of MB and then dies with 403 is a different
+problem from a random one, and needs two things:
+
+1. **Turn on cookies.** Settings → General → *Sign in with cookies from* → the
+   browser you're signed into YouTube with. Anonymous requests get URLs that stop
+   serving partway through a large file.
+2. Nothing else — the app already passes
+   `--extractor-args youtube:player_client=default,web_embedded`. YouTube's
+   default client stops offering the 1440p and 2160p streams once a signed-in
+   session is in play, and the embedded-player client puts them back. Without it,
+   enabling cookies silently caps you at 1080p.
+
+If downloads are slow rather than failing, the site is rate-limiting your
+connection. That lapses on its own; retrying hard makes it worse, which is why
+the backoff widens to 5s, 20s and 60s.
 
 ## Notes
 

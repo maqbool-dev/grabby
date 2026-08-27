@@ -236,6 +236,9 @@ struct DownloadRequest {
     var embedArtwork: Bool
     var wholePlaylist: Bool
     var destination: String
+    /// Downloads need the signed-in session as much as metadata does — without
+    /// it a site may serve URLs that stop partway through a large file.
+    var cookies: CookieSource
 
     // Carried through for the queue row's display only.
     var displayTitle: String
