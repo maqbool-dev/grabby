@@ -226,8 +226,9 @@ final class DownloadJob: ObservableObject, Identifiable {
                 reason += " (gave up after \(attempt) attempts)"
             }
             if wasTransient {
-                reason += " — the site is throttling downloads right now. "
-                    + "Try again shortly, or add browser cookies in Settings."
+                reason += " — the site is rate-limiting this connection. "
+                    + "Wait a few minutes before trying again, and turn on "
+                    + "browser cookies in Settings, which raises the limit a lot."
             }
             errorText = reason
             detailLine = reason
@@ -249,6 +250,12 @@ final class DownloadManager: ObservableObject {
 
     /// How many times to re-run yt-dlp from scratch when a download is refused.
     static let maxAttempts = 4
+
+    /// Seconds to wait before each retry. A 403 usually means the site has
+    /// started rate-limiting this connection, and hammering it a few seconds
+    /// later deepens the block rather than clearing it — so the gaps widen
+    /// enough to give the limit real time to lapse.
+    static let retryBackoff = [5, 20, 60]
 
     private let prefs = Prefs.shared
     private var activeCount = 0
@@ -363,7 +370,7 @@ final class DownloadManager: ObservableObject {
 
                 // Back off a little further each time; re-running yt-dlp from
                 // scratch is what produces usable URLs again.
-                let delay = attempt * 3
+                let delay = Self.retryBackoff[min(attempt - 1, Self.retryBackoff.count - 1)]
                 await MainActor.run {
                     job.noteWaitingToRetry(
                         seconds: delay, nextAttempt: attempt + 1, of: Self.maxAttempts)
