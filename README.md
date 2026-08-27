@@ -153,8 +153,8 @@ specific to a video, a format or a resolution — the *identical* command with t
 
 yt-dlp's own `--retries` cannot fix it, because it re-requests the same rejected
 URL. Only a fresh extraction produces usable URLs. So the app re-runs yt-dlp from
-scratch up to 4 times, backing off 3s, 6s, 9s, and the queue row shows
-"Refused by the server — retrying in 3s" while it waits.
+scratch up to 4 times, backing off 5s, 20s and 60s, and the queue row shows
+"Refused by the server — retrying in 5s" while it waits.
 
 Failures that are genuinely permanent — "Video unavailable", "Private video",
 "Sign in to confirm your age" — are not retried, and fail immediately.
