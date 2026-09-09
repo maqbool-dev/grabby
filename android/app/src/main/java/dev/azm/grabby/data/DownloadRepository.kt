@@ -37,10 +37,31 @@ class DownloadRepository(private val context: Context, val prefs: Prefs) {
 
     private val running = mutableMapOf<String, Job>()
 
-    /** App-specific external storage: writable with no runtime permission at all. */
+    private var resolvedDir: File? = null
+
+    /**
+     * App-specific external storage: writable with no runtime permission at all.
+     *
+     * A folder left behind by a previous install belongs to that install's UID,
+     * and the new one cannot write into it — so the location is probed rather
+     * than assumed, falling back to internal storage when it is not usable.
+     */
     val downloadDir: File
-        get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "Grabby")
-            .also { it.mkdirs() }
+        get() = resolvedDir ?: run {
+            val external = File(context.getExternalFilesDir(null) ?: context.filesDir, "Grabby")
+            val chosen = if (isWritable(external)) external
+            else File(context.filesDir, "Grabby").also { it.mkdirs() }
+            resolvedDir = chosen
+            chosen
+        }
+
+    private fun isWritable(dir: File): Boolean = runCatching {
+        dir.mkdirs()
+        val probe = File(dir, ".write-probe")
+        probe.writeText("ok")
+        probe.delete()
+        true
+    }.getOrDefault(false)
 
     private val cookiesFile: File?
         get() = prefs.cookiesPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
@@ -53,7 +74,7 @@ class DownloadRepository(private val context: Context, val prefs: Prefs) {
 
     // ------------------------------------------------------------------ queue
 
-    fun enqueue(info: MediaInfo, mode: Mode, quality: String): DownloadJob {
+    fun enqueue(info: MediaInfo, mode: Mode, quality: String, qualityLabel: String): DownloadJob {
         val job = DownloadJob(
             id = UUID.randomUUID().toString(),
             url = info.url,
@@ -62,6 +83,7 @@ class DownloadRepository(private val context: Context, val prefs: Prefs) {
             thumbnail = info.thumbnail,
             mode = mode,
             quality = quality,
+            qualityLabel = qualityLabel,
             statusLine = "Starting…",
         )
         jobs.add(0, job)
@@ -150,16 +172,8 @@ class DownloadRepository(private val context: Context, val prefs: Prefs) {
         }
     }
 
-    private fun readableError(error: Throwable): String {
-        val raw = error.message ?: error.javaClass.simpleName
-        val line = raw.lines().lastOrNull { it.contains("ERROR", true) } ?: raw.lines().first()
-        val cleaned = line.replace("ERROR:", "").trim().substringBefore(" (caused by")
-        val throttled = listOf("403", "forbidden", "429").any { cleaned.contains(it, true) }
-        return if (throttled) {
-            "$cleaned — the site is rate-limiting this connection. Wait a few minutes, " +
-                "and add a cookies file in Settings, which raises the limit a lot."
-        } else cleaned
-    }
+    private fun readableError(error: Throwable): String =
+        Errors.human(error.message ?: error.javaClass.simpleName)
 
     fun cancel(id: String) {
         update(id) { it.copy(state = JobState.CANCELLED, statusLine = "Cancelled") }

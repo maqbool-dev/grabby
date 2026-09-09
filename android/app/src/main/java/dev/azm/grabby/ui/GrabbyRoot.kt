@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.azm.grabby.data.AudioPlayer
 import dev.azm.grabby.data.DownloadRepository
+import dev.azm.grabby.data.Errors
 import dev.azm.grabby.data.YtDlpEngine
 import dev.azm.grabby.model.JobState
 import dev.azm.grabby.model.LibraryItem
@@ -27,6 +28,9 @@ fun GrabbyRoot(
     repo: DownloadRepository,
     player: AudioPlayer,
     ytdlpVersion: String?,
+    updatingEngine: Boolean,
+    engineMessage: String?,
+    onUpdateEngine: () -> Unit,
     sharedUrl: String?,
     onReadClipboard: () -> String?,
     onPickCookies: () -> Unit,
@@ -73,7 +77,7 @@ fun GrabbyRoot(
                               else prefs.audioBitrate
                     if (recentSearches.none { it == target }) recentSearches.add(0, target)
                 }
-                .onFailure { error = it.message ?: "Could not read that link." }
+                .onFailure { error = Errors.human(it.message) }
             fetching = false
         }
     }
@@ -158,7 +162,10 @@ fun GrabbyRoot(
                         fileCount = repo.library.size,
                         saveLocation = repo.downloadDir.absolutePath,
                         ytdlpVersion = ytdlpVersion,
+                        updatingEngine = updatingEngine,
+                        engineMessage = engineMessage,
                         onPickCookies = onPickCookies,
+                        onUpdateEngine = onUpdateEngine,
                     )
                 }
             }
@@ -198,7 +205,7 @@ fun GrabbyRoot(
             },
             onSelect = { quality = it },
             onDownload = {
-                repo.enqueue(info, mode, quality)
+                repo.enqueue(info, mode, quality, qualityLabel(info, mode, quality))
                 pending = null
                 url = ""
                 screen = Screen.DOWNLOADS
@@ -212,7 +219,15 @@ fun GrabbyRoot(
 private fun defaultVideoKey(info: MediaInfo, preferred: String): String {
     if (preferred == "Best available") return "best"
     val wanted = preferred.removeSuffix("p").toIntOrNull() ?: return "best"
-    val match = info.tiers.firstOrNull { it.height == wanted }
-        ?: info.tiers.firstOrNull { it.height <= wanted }
-    return match?.label ?: "best"
+    val match = info.tiers.firstOrNull { it.shortSide == wanted }
+        ?: info.tiers.firstOrNull { it.shortSide <= wanted }
+    return match?.key ?: "best"
+}
+
+/** Turns a selector key back into something worth showing in the queue. */
+private fun qualityLabel(info: MediaInfo, mode: Mode, key: String): String = when {
+    mode == Mode.AUDIO -> "$key kbps"
+    key == "best" -> "best"
+    else -> info.tiers.firstOrNull { it.key == key }?.label
+        ?: (key.removePrefix("h") + "p")
 }

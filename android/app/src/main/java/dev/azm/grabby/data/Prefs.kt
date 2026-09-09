@@ -40,4 +40,8 @@ class Prefs(context: Context) {
     var detectLinks by boolean("detectLinks", true)
     var preferMp4 by boolean("preferMp4", false)
     var onboarded by boolean("onboarded", false)
+
+    var lastUpdateCheck: Long
+        get() = store.getLong("lastUpdateCheck", 0L)
+        set(value) { store.edit().putLong("lastUpdateCheck", value).apply() }
 }

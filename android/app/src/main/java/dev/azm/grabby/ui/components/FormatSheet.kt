@@ -36,7 +36,7 @@ fun videoOptions(info: MediaInfo): List<FormatOption> = buildList {
     info.tiers.forEach { tier ->
         add(
             FormatOption(
-                key = tier.label,
+                key = tier.key,
                 label = "MP4 · ${tier.label}",
                 detail = tier.friendly ?: "",
                 sizeLabel = if (tier.bytes > 0) Fmt.bytes(tier.bytes) else "",

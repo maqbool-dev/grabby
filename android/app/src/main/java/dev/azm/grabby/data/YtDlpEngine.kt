@@ -70,6 +70,21 @@ object YtDlpEngine {
 
     fun version(context: Context): String? = runCatching { YoutubeDL.version(context) }.getOrNull()
 
+    /**
+     * The yt-dlp bundled in the AAR is only as fresh as the AAR itself, which
+     * goes stale fast — sites change constantly. The library can pull a newer
+     * yt-dlp straight from its GitHub releases at runtime, which is the only way
+     * this app keeps working between store-less app updates.
+     */
+    suspend fun update(context: Context): Result<Boolean> = withContext(Dispatchers.IO) {
+        ensureInit(context)
+        initError?.let { return@withContext Result.failure(IllegalStateException(it)) }
+        runCatching {
+            val status = YoutubeDL.updateYoutubeDL(context, YoutubeDL.UpdateChannel._STABLE)
+            status == YoutubeDL.UpdateStatus.DONE
+        }
+    }
+
     // ---------------------------------------------------------------- probing
 
     suspend fun probe(context: Context, url: String, cookies: File?): Result<MediaInfo> =
@@ -95,17 +110,21 @@ object YtDlpEngine {
                 // so the sheet can show a believable size.
                 val tiers = formats
                     .filter { it.vcodec.isPresent() && it.height > 0 }
-                    .groupBy { it.height }
-                    .map { (height, group) ->
+                    // Group by the short side so a portrait and landscape encode of
+                    // the same quality do not become two separate rows.
+                    .groupBy { if (it.width > 0) minOf(it.width, it.height) else it.height }
+                    .map { (_, group) ->
+                        val best = group.maxByOrNull { it.bestSize() } ?: group.first()
                         val progressive = group.any { it.acodec.isPresent() }
                         val video = group.maxOfOrNull { it.bestSize() } ?: 0L
                         VideoTier(
-                            height = height,
+                            height = best.height,
+                            width = best.width,
                             fps = group.maxOfOrNull { it.fps } ?: 0,
                             bytes = if (progressive) video else video + bestAudio,
                         )
                     }
-                    .sortedByDescending { it.height }
+                    .sortedByDescending { it.shortSide }
 
                 MediaInfo(
                     url = url,
@@ -215,7 +234,7 @@ object YtDlpEngine {
                 addOption("--embed-thumbnail")
             }
             Mode.VIDEO -> {
-                val height = quality.removeSuffix("p").toIntOrNull()
+                val height = quality.removePrefix("h").toIntOrNull()
                 val selector = when {
                     height == null && preferMp4 ->
                         "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"

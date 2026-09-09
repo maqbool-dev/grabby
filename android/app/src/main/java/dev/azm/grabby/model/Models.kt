@@ -10,16 +10,27 @@ data class FormatOption(
     val sizeLabel: String,
 )
 
-data class VideoTier(val height: Int, val fps: Int, val bytes: Long) {
+/**
+ * [height] is yt-dlp's own height and is what the format selector filters on.
+ * [shortSide] is what gets shown: a 1080x1920 portrait reel is "1080p" to a
+ * person, even though its height is 1920.
+ */
+data class VideoTier(val height: Int, val width: Int, val fps: Int, val bytes: Long) {
+
+    val shortSide: Int get() = if (width > 0) minOf(width, height) else height
+
     /** 60 fps is worth surfacing; 24/25/30 is the unremarkable default. */
-    val label: String get() = if (fps > 40) "${height}p$fps" else "${height}p"
+    val label: String get() = if (fps > 40) "${shortSide}p$fps" else "${shortSide}p"
+
+    /** Selector key, carrying the real height so portrait video still matches. */
+    val key: String get() = "h$height"
 
     val friendly: String? get() = when {
-        height >= 4320 -> "8K"
-        height >= 2160 -> "4K"
-        height >= 1440 -> "2K"
-        height >= 1080 -> "Full HD"
-        height >= 720 -> "HD"
+        shortSide >= 4320 -> "8K"
+        shortSide >= 2160 -> "4K"
+        shortSide >= 1440 -> "2K"
+        shortSide >= 1080 -> "Full HD"
+        shortSide >= 720 -> "HD"
         else -> null
     }
 }
@@ -50,7 +61,10 @@ data class DownloadJob(
     val source: String,
     val thumbnail: String?,
     val mode: Mode,
+    /** Selector key: "best", "h1080", or an audio bitrate. */
     val quality: String,
+    /** What the row shows — "1080p", "320 kbps". */
+    val qualityLabel: String,
     val state: JobState = JobState.QUEUED,
     val progress: Float = 0f,          // 0..1
     val statusLine: String = "Waiting",
@@ -64,7 +78,7 @@ data class DownloadJob(
     val meta: String get() = buildString {
         append(source)
         append(" · ")
-        append(if (mode == Mode.AUDIO) "MP3 $quality kbps" else "MP4 $quality")
+        append(if (mode == Mode.AUDIO) "MP3 $qualityLabel" else "MP4 $qualityLabel")
     }
 }
 

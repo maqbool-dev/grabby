@@ -33,7 +33,10 @@ fun SettingsScreen(
     fileCount: Int,
     saveLocation: String,
     ytdlpVersion: String?,
+    updatingEngine: Boolean,
+    engineMessage: String?,
     onPickCookies: () -> Unit,
+    onUpdateEngine: () -> Unit,
 ) {
     var picking by remember { mutableStateOf<String?>(null) }
 
@@ -73,8 +76,16 @@ fun SettingsScreen(
             ValueRow("Storage used", "$fileCount file${if (fileCount == 1) "" else "s"}",
                 storageUsed) {}
             Hairline()
-            ValueRow("yt-dlp", "The engine that does the downloading",
-                ytdlpVersion ?: "—") {}
+            ValueRow(
+                "yt-dlp",
+                when {
+                    updatingEngine -> "Updating…"
+                    engineMessage != null -> engineMessage
+                    else -> "Tap to check for a newer engine"
+                },
+                ytdlpVersion ?: "—",
+                onClick = onUpdateEngine,
+            )
         }
 
         Text("Grabby 1.0 · only download content you have the rights to save.",
