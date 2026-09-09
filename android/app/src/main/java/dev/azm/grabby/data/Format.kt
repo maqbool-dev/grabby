@@ -6,7 +6,10 @@ import java.util.Locale
 object Fmt {
     fun bytes(value: Long): String {
         if (value <= 0) return "—"
-        val mb = value / 1_048_576.0
+        val kb = value / 1024.0
+        // Anything under a megabyte rounded to "0 MB", which read as broken.
+        if (kb < 1024) return String.format(Locale.US, "%.0f KB", kb)
+        val mb = kb / 1024
         return if (mb >= 1024) String.format(Locale.US, "%.1f GB", mb / 1024)
         else String.format(Locale.US, "%.0f MB", mb)
     }

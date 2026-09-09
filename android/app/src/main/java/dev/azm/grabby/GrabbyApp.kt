@@ -1,6 +1,9 @@
 package dev.azm.grabby
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.azm.grabby.data.AudioPlayer
 import dev.azm.grabby.data.DownloadRepository
 import dev.azm.grabby.data.Prefs
@@ -18,7 +21,7 @@ class GrabbyApp : Application() {
         private set
     val audioPlayer = AudioPlayer()
 
-    var ytdlpVersion: String? = null
+    var ytdlpVersion: String? by mutableStateOf(null)
         private set
 
     override fun onCreate() {
