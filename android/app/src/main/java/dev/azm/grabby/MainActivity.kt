@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import dev.azm.grabby.data.MediaLibrary
+import dev.azm.grabby.model.LibraryItem
 import dev.azm.grabby.ui.GrabbyRoot
 import dev.azm.grabby.ui.theme.GrabbyTheme
 import java.io.File
@@ -50,7 +52,9 @@ class MainActivity : ComponentActivity() {
                     onReadClipboard = ::clipboardText,
                     onPickCookies = { pickCookies.launch(arrayOf("text/*", "application/octet-stream")) },
                     onOpenUrl = ::openExternally,
+                    onOpenMedia = ::openMedia,
                     onShare = ::shareFile,
+                    onPlay = { app.audioPlayer.open(this, it) },
                 )
             }
         }
@@ -92,20 +96,48 @@ class MainActivity : ComponentActivity() {
 
     private fun openExternally(target: String) {
         runCatching {
-            val uri = if (target.startsWith("http")) Uri.parse(target) else fileUri(File(target))
+            val uri = if (target.startsWith("http")) Uri.parse(target) else uriFor(target)
             startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             })
         }
     }
 
-    private fun shareFile(path: String) {
+    /**
+     * ACTION_VIEW with no MIME type leaves Android guessing, which is what
+     * produced "We can't open this file type" even for an ordinary MP4.
+     */
+    private fun openMedia(item: LibraryItem) {
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uriFor(item.uri), item.mimeType)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            )
+        }.onFailure {
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uriFor(item.uri), "video/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    "Open with",
+                )
+            )
+        }
+    }
+
+    private fun uriFor(target: String): Uri =
+        if (target.startsWith("content://")) Uri.parse(target) else fileUri(File(target))
+
+    private fun shareFile(target: String) {
         runCatching {
             startActivity(
                 Intent.createChooser(
                     Intent(Intent.ACTION_SEND).apply {
-                        type = "*/*"
-                        putExtra(Intent.EXTRA_STREAM, fileUri(File(path)))
+                        type = MediaLibrary.mimeFor(target)
+                        putExtra(Intent.EXTRA_STREAM, uriFor(target))
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     },
                     "Share file",

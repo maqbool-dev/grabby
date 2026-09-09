@@ -35,7 +35,9 @@ fun GrabbyRoot(
     onReadClipboard: () -> String?,
     onPickCookies: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenMedia: (LibraryItem) -> Unit,
     onShare: (String) -> Unit,
+    onPlay: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val prefs = repo.prefs
@@ -112,8 +114,11 @@ fun GrabbyRoot(
                         onOpenRecent = { job ->
                             if (job.state == JobState.COMPLETED && job.mode == Mode.AUDIO) {
                                 job.filePath?.let { path ->
-                                    nowPlaying = LibraryItem(path, job.title, job.meta, true, 0)
-                                    player.open(path)
+                                    nowPlaying = LibraryItem(
+                                        uri = path, title = job.title, meta = job.meta,
+                                        isAudio = true, sizeBytes = 0,
+                                    )
+                                    onPlay(path)
                                     screen = Screen.PLAYER
                                 }
                             } else screen = Screen.DOWNLOADS
@@ -142,9 +147,9 @@ fun GrabbyRoot(
                         onOpen = { item ->
                             if (item.isAudio) {
                                 nowPlaying = item
-                                player.open(item.path)
+                                onPlay(item.uri)
                                 screen = Screen.PLAYER
-                            } else onOpenUrl(item.path)
+                            } else onOpenMedia(item)
                         },
                     )
 
@@ -153,7 +158,7 @@ fun GrabbyRoot(
                         title = nowPlaying?.title ?: "Nothing playing",
                         meta = nowPlaying?.meta ?: "",
                         onBack = { screen = Screen.LIBRARY },
-                        onShare = { nowPlaying?.let { onShare(it.path) } },
+                        onShare = { nowPlaying?.let { onShare(it.uri) } },
                     )
 
                     Screen.SETTINGS -> SettingsScreen(

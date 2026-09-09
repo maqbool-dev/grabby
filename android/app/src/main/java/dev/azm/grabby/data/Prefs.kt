@@ -38,7 +38,7 @@ class Prefs(context: Context) {
     var cookiesPath by string("cookiesPath", "")
     var wifiOnly by boolean("wifiOnly", true)
     var detectLinks by boolean("detectLinks", true)
-    var preferMp4 by boolean("preferMp4", false)
+    var preferMp4 by boolean("preferMp4", true)
     var onboarded by boolean("onboarded", false)
 
     var lastUpdateCheck: Long

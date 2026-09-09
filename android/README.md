@@ -63,9 +63,19 @@ session raises the limit a lot. On the desktop app this was the difference betwe
 
 ## Storage
 
-Files land in the app's external files directory (`Android/data/dev.azm.grabby/
-files/Grabby`), which needs no storage permission at all. Use **Share file** in the
-player, or the system file manager, to move something elsewhere.
+Finished downloads are published through MediaStore into **Movies/Grabby** or
+**Music/Grabby**, so they appear in the gallery and in every other app, and
+survive uninstalling Grabby. No storage permission is needed for this.
+
+They are downloaded to the app's own folder first, because yt-dlp needs a real
+filesystem path to write to, then moved. On Android 9 and older, which predates
+this MediaStore API, files stay in the app folder and the Library still lists
+them — they just will not show up in the gallery.
+
+Video is remuxed to MP4 by default. MKV holds the higher-quality streams that
+YouTube often serves, but almost nothing on Android will play it — turn off
+**Prefer MP4 / H.264** in Settings if you would rather have the better stream
+than a file the gallery can open.
 
 ## Distribution
 

@@ -246,6 +246,9 @@ object YtDlpEngine {
                     else -> "bv*[height<=$height]+ba/b[height<=$height]/b"
                 }
                 addOption("-f", selector)
+                // Force the container home even when the fallback picks something
+                // exotic: an MKV plays nowhere on a stock Android install.
+                if (preferMp4) addOption("--remux-video", "mp4")
                 // MP4 when the winning streams fit one, MKV when they do not —
                 // YouTube's best is often VP9/AV1 with Opus, which MP4 cannot hold.
                 addOption("--merge-output-format", if (preferMp4) "mp4" else "mp4/mkv")

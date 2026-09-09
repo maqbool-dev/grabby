@@ -153,9 +153,12 @@ class DownloadRepository(private val context: Context, val prefs: Prefs) {
             )
 
             result.onSuccess { path ->
+                // Hand the finished file to MediaStore so it lands in Movies/Grabby
+                // (or Music/Grabby) and the gallery can actually see it.
+                val published = MediaLibrary.publish(context, File(path))
                 update(id) {
                     it.copy(state = JobState.COMPLETED, progress = 1f,
-                        statusLine = "Completed", filePath = path, eta = "", speed = "")
+                        statusLine = "Completed", filePath = published, eta = "", speed = "")
                 }
                 toast.value = "Download finished"
                 refreshLibrary()
@@ -202,24 +205,29 @@ class DownloadRepository(private val context: Context, val prefs: Prefs) {
     // ---------------------------------------------------------------- library
 
     suspend fun refreshLibrary() = withContext(Dispatchers.IO) {
-        val files = downloadDir.listFiles()
+        // Published files first; anything still sitting in the app folder (an old
+        // download, or a device too old for MediaStore) is listed after.
+        val published = MediaLibrary.query(context)
+
+        val leftovers = downloadDir.listFiles()
             ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
             ?.sortedByDescending { it.lastModified() }
             .orEmpty()
+            .map { file ->
+                LibraryItem(
+                    uri = file.absolutePath,
+                    title = file.nameWithoutExtension.substringBeforeLast(" [").ifBlank { file.name },
+                    meta = "${file.extension.uppercase()} · ${Fmt.bytes(file.length())}",
+                    isAudio = MediaLibrary.isAudio(file.name),
+                    sizeBytes = file.length(),
+                    mimeType = MediaLibrary.mimeFor(file.name),
+                    addedAt = file.lastModified() / 1000,
+                )
+            }
 
-        val items = files.map { file ->
-            val audio = file.extension.lowercase() in setOf("mp3", "m4a", "opus", "flac", "wav")
-            LibraryItem(
-                path = file.absolutePath,
-                title = file.nameWithoutExtension.substringBeforeLast(" [").ifBlank { file.name },
-                meta = "${file.extension.uppercase()} · ${Fmt.bytes(file.length())}",
-                isAudio = audio,
-                sizeBytes = file.length(),
-            )
-        }
         withContext(Dispatchers.Main) {
             library.clear()
-            library.addAll(items)
+            library.addAll(published + leftovers)
         }
     }
 

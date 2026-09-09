@@ -1,6 +1,8 @@
 package dev.azm.grabby.data
 
+import android.content.Context
 import android.media.MediaPlayer
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,12 +21,14 @@ class AudioPlayer {
     var positionMs by mutableStateOf(0)
         private set
 
-    fun open(file: String) {
+    fun open(context: Context, file: String) {
         if (path == file && player != null) { resume(); return }
         release()
         runCatching {
             player = MediaPlayer().apply {
-                setDataSource(file)
+                // Works for both a content:// entry and a plain file path.
+                if (file.startsWith("content://")) setDataSource(context, Uri.parse(file))
+                else setDataSource(file)
                 prepare()
                 setOnCompletionListener { this@AudioPlayer.playing = false }
                 start()

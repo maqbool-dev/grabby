@@ -83,9 +83,12 @@ data class DownloadJob(
 }
 
 data class LibraryItem(
-    val path: String,
+    /** content:// once published to shared storage; a file path on old devices. */
+    val uri: String,
     val title: String,
     val meta: String,
     val isAudio: Boolean,
     val sizeBytes: Long,
+    val mimeType: String = "*/*",
+    val addedAt: Long = 0L,
 )
