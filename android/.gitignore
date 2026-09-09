@@ -4,3 +4,5 @@ build/
 *.apk
 *.keystore
 .idea/
+keystore.properties
+*.jks
