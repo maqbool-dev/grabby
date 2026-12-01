@@ -10,7 +10,7 @@ no Python environment, no Electron, no bundled runtime.
 ## Install on another Mac
 
 ```bash
-gh repo clone maqbool-dev/grabby && cd grabby && ./install.sh
+git clone https://github.com/maqbool-dev/grabby && cd grabby && ./install.sh
 ```
 
 That installs `yt-dlp` and `ffmpeg` if they're missing, builds a universal
@@ -51,12 +51,9 @@ That compiles the sources, generates the app icon, assembles
 
 ## Releases
 
-Each release ships a universal `Media Downloader.dmg`. Because the repo is
-private, downloading it needs an authenticated `gh`:
-
-```bash
-gh release download --repo maqbool-dev/grabby --pattern "*.dmg"
-```
+Each macOS release ships a universal `Media Downloader.dmg` on the
+[releases page](https://github.com/maqbool-dev/grabby/releases) (tags `v*`; the
+`android-v*` releases are the Android app).
 
 Open the DMG, drag the app to Applications, then clear the quarantine flag macOS
 puts on anything downloaded — without this the app will refuse to open:

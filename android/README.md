@@ -16,11 +16,35 @@ The mobile build of Grabby, implemented from the Claude Design project
 The APK is large (~158 MB debug) because it carries a Python interpreter and
 ffmpeg for three ABIs. A release build with per-ABI splits cuts that sharply.
 
+## Install
+
+Download `Grabby-<version>-arm64.apk` from the newest `android-v*` release on the
+[releases page](https://github.com/maqbool-dev/grabby/releases) and open it on
+the phone (`universal` if unsure, or for an old 32-bit phone). That is the only
+manual install: after it, Grabby updates itself.
+
+## Updates
+
+Grabby checks the repository's releases once a day and offers a newer version
+on Home; Settings › App › App version checks on demand. Only `android-v*` tags
+count, since this repository's releases also carry the macOS app.
+
+- The first update asks you once to allow Grabby to install apps.
+- After that, Android lets an app that is updating itself go through without a
+  prompt — tested 2.1 → 2.1.1 with none.
+- Android closes the app while it swaps in the new version; the new version
+  posts a "Grabby updated" notification so that doesn't read as a crash.
+- Before installing, the download must be Grabby and newer than what's
+  installed; Android then refuses anything not signed with the release key.
+
+GitHub caches the releases list for a minute, so a check in the first minute
+after publishing may not see the new release yet.
+
 ## Build
 
 ```bash
 cd android
-./gradlew assembleDebug          # or: gradle assembleDebug
+./gradlew assembleDebug
 ```
 
 Requires JDK 17 and the Android SDK. `local.properties` points at the SDK and is
@@ -110,8 +134,19 @@ YouTube often serves, but almost nothing on Android will play it — turn off
 **Prefer MP4 / H.264** in Settings if you would rather have the better stream
 than a file the gallery can open.
 
+## Releasing
+
+```bash
+./release.sh 2.2 release-notes/2.2.md
+```
+
+Sets the version, builds signed per-ABI APKs, checks every one carries the
+Grabby certificate, and publishes `android-v2.2` with the notes — whose first
+lines appear on the in-app update card. Commit the version bump afterwards.
+The signing key (`grabby-release.jks`) and `keystore.properties` are gitignored;
+keep them, because an APK signed with any other key cannot update an install.
+
 ## Distribution
 
-Google Play prohibits apps that download YouTube content, so this is a sideloaded
-APK. Install with `adb install app-debug.apk`, or copy the APK to the phone and
-open it.
+Google Play prohibits apps that download YouTube content, so Grabby is
+distributed as APKs on GitHub Releases and updates itself from there.

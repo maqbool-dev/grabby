@@ -38,6 +38,8 @@ fun GrabbyRoot(
     onPickCookies: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenMedia: (LibraryItem) -> Unit,
+    updates: dev.azm.grabby.data.Updates,
+    onAllowInstalls: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val prefs = repo.prefs
@@ -110,6 +112,7 @@ fun GrabbyRoot(
                 onOpenLibrary = { tab = Tab.LIBRARY },
                 onOpenItem = onOpenMedia,
                 bottomPadding = bottomPadding,
+                banner = { if (updates.showOnHome) UpdateCard(updates, onAllowInstalls) },
             )
 
             Tab.DOWNLOADS -> DownloadsScreen(
@@ -140,6 +143,8 @@ fun GrabbyRoot(
                 onParallelChanged = repo::pump,
                 onPickCookies = onPickCookies,
                 onUpdateEngine = onUpdateEngine,
+                updates = updates,
+                onAllowInstalls = onAllowInstalls,
                 bottomPadding = bottomPadding,
             )
         }

@@ -62,6 +62,14 @@ class Prefs(context: Context) {
     var preferMp4 by boolean("preferMp4", true)
     var cookiesPath by string("cookiesPath", "")
 
+    /** The in-app updater's own daily check, separate from yt-dlp's. */
+    var lastAppCheck: Long
+        get() = store.getLong("lastAppCheck", 0L)
+        set(value) { store.edit().putLong("lastAppCheck", value).apply() }
+
+    /** An update the user waved away on Home; it stays reachable from Settings. */
+    var dismissedUpdate by string("dismissedUpdate", "")
+
     var lastUpdateCheck: Long
         get() = store.getLong("lastUpdateCheck", 0L)
         set(value) { store.edit().putLong("lastUpdateCheck", value).apply() }

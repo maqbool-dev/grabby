@@ -18,8 +18,8 @@ android {
         applicationId = "dev.azm.grabby"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.0"
+        versionCode = 20101
+        versionName = "2.1.1"
 
         // yt-dlp ships as a Python distribution per ABI; limiting the set keeps
         // the APK from carrying interpreters no phone will ever run.

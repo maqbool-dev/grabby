@@ -46,6 +46,8 @@ fun SettingsScreen(
     onParallelChanged: () -> Unit,
     onPickCookies: () -> Unit,
     onUpdateEngine: () -> Unit,
+    updates: dev.azm.grabby.data.Updates,
+    onAllowInstalls: () -> Unit,
     bottomPadding: Dp,
 ) {
     var picking by remember { mutableStateOf<String?>(null) }
@@ -154,8 +156,25 @@ fun SettingsScreen(
             }
         }
 
+        Group("App") {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                    .clickable(role = Role.Button) { onUpdateRowTap(updates, onAllowInstalls) }
+                    .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("App version", style = T.itemMedium)
+                    Text(updateSummary(updates), style = T.sub)
+                }
+                if (updates.state is dev.azm.grabby.data.UpdateState.Checking) Spinner()
+                else Text(updates.installedVersion, style = T.monoValue.copy(color = D.Text3, fontSize = 13.sp))
+            }
+        }
+
         Text(
-            "Grabby 2.0 · Only download content you have the rights to save.",
+            "Grabby ${updates.installedVersion} · Only download content you have the rights to save.",
             style = T.mono.copy(color = D.Faint),
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 8.dp),
         )

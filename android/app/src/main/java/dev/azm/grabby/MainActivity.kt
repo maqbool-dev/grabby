@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import dev.azm.grabby.data.MediaLibrary
+import dev.azm.grabby.data.Updates
 import dev.azm.grabby.model.LibraryItem
 import dev.azm.grabby.ui.GrabbyRoot
 import dev.azm.grabby.ui.theme.Accent
@@ -65,6 +66,8 @@ class MainActivity : ComponentActivity() {
                     onPickCookies = { pickCookies.launch(arrayOf("text/*", "application/octet-stream")) },
                     onOpenUrl = ::openExternally,
                     onOpenMedia = ::openMedia,
+                    updates = app.updates,
+                    onAllowInstalls = ::openInstallPermission,
                 )
             }
         }
@@ -72,6 +75,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Updates.ACTION_INSTALL_STATUS) {
+            app.updates.onInstallStatus(intent) { confirm ->
+                runCatching { startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            return
+        }
         if (intent.action == Intent.ACTION_SEND) {
             urlFrom(intent.getStringExtra(Intent.EXTRA_TEXT))?.let { sharedUrl = it }
         }
@@ -93,7 +102,11 @@ class MainActivity : ComponentActivity() {
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) checkClipboard()
+        if (hasFocus) {
+            checkClipboard()
+            // Back from "Install unknown apps": carry on with the update.
+            app.updates.resumeAfterPermission()
+        }
     }
 
     /**
@@ -177,6 +190,14 @@ class MainActivity : ComponentActivity() {
     private fun uriFor(target: String): Uri =
         if (target.startsWith("content://")) Uri.parse(target)
         else FileProvider.getUriForFile(this, "$packageName.files", File(target))
+
+    private fun openInstallPermission() {
+        runCatching {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            )
+        }
+    }
 
     private fun requestNotificationsIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return

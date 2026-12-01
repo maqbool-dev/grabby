@@ -62,6 +62,7 @@ fun HomeScreen(
     onOpenLibrary: () -> Unit,
     onOpenItem: (LibraryItem) -> Unit,
     bottomPadding: Dp,
+    banner: @Composable () -> Unit = {},
 ) {
     val accent = LocalAccent.current
 
@@ -82,6 +83,7 @@ fun HomeScreen(
             IconBox(Ic.Search, "Search downloads", onSearch)
         }
 
+        banner()
         if (clip != null) ClipboardCard(clip, onGrabClip, onDismissClip)
 
         // Manual link

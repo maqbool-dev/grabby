@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.azm.grabby.data.DownloadRepository
 import dev.azm.grabby.data.Prefs
+import dev.azm.grabby.data.Updates
 import dev.azm.grabby.data.YtDlpEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,8 @@ class GrabbyApp : Application() {
         private set
     lateinit var repository: DownloadRepository
         private set
+    lateinit var updates: Updates
+        private set
 
     var ytdlpVersion: String? by mutableStateOf(null)
         private set
@@ -32,6 +35,8 @@ class GrabbyApp : Application() {
         super.onCreate()
         prefs = Prefs(this)
         repository = DownloadRepository(this, prefs)
+        updates = Updates(this, prefs)
+        updates.check(force = false)
         refreshEngine(force = false)
     }
 
