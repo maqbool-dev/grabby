@@ -9,69 +9,104 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
- * The design's own SVG paths, kept verbatim so the icons match the mockup
- * exactly rather than being approximated with Material equivalents.
- * Colour comes from the `tint` at draw time.
+ * The redesign's own icon paths, kept verbatim from the canvas so nothing is
+ * approximated with a stock set. Colour comes from `tint` at draw time.
  */
-private fun stroked(vararg d: String, width: Float = 1.9f): ImageVector =
+private sealed interface Part
+private data class S(val d: String) : Part          // stroked
+private data class F(val d: String) : Part          // filled
+
+private fun circle(cx: Float, cy: Float, r: Float) =
+    "M${cx - r},$cy a$r,$r 0 1,0 ${2 * r},0 a$r,$r 0 1,0 ${-2 * r},0"
+
+private fun rect(x: Float, y: Float, w: Float, h: Float, r: Float) =
+    "M${x + r},$y h${w - 2 * r} a$r,$r 0 0 1 $r,$r v${h - 2 * r} a$r,$r 0 0 1 ${-r},$r " +
+        "h${-(w - 2 * r)} a$r,$r 0 0 1 ${-r},${-r} v${-(h - 2 * r)} a$r,$r 0 0 1 $r,${-r} z"
+
+private fun icon(width: Float, vararg parts: Part): ImageVector =
     ImageVector.Builder(
         defaultWidth = 24.dp, defaultHeight = 24.dp,
         viewportWidth = 24f, viewportHeight = 24f,
     ).apply {
-        d.forEach {
+        parts.forEach { part ->
+            when (part) {
+                is S -> addPath(
+                    pathData = addPathNodes(part.d),
+                    stroke = SolidColor(Color.Black),
+                    strokeLineWidth = width,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+                is F -> addPath(pathData = addPathNodes(part.d), fill = SolidColor(Color.Black))
+            }
+        }
+    }.build()
+
+object Ic {
+    val Search = icon(2f, S(circle(11f, 11f, 7f)), S("M20 20l-3.5-3.5"))
+    val Close = icon(2.2f, S("M6 6l12 12M18 6L6 18"))
+    val Grab = icon(2.4f, S("M12 4v11"), S("M7 10.5l5 5 5-5"), S("M5 20h14"))
+    val Music = icon(2f, S("M9 18V5l11-2v13"), S(circle(6.5f, 18f, 2.5f)), S(circle(17.5f, 16f, 2.5f)))
+    val Link = icon(
+        2f,
+        S("M10 14a4.5 4.5 0 0 0 6.36 0l3.18-3.18a4.5 4.5 0 0 0-6.36-6.36L12 5.64"),
+        S("M14 10a4.5 4.5 0 0 0-6.36 0l-3.18 3.18a4.5 4.5 0 0 0 6.36 6.36L12 18.36"),
+    )
+    val Paste = icon(
+        2f,
+        S("M9 3.5h6v3H9z"),
+        S("M8 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H16"),
+    )
+    val Pause = icon(2.4f, S("M9 5.5v13M15 5.5v13"))
+    val Play = icon(0f, F("M8 5.5v13l11-6.5z"))
+    val Home = icon(2f, S("M3.5 10.5L12 3.5l8.5 7V19a2 2 0 0 1-2 2H15v-6H9v6H5.5a2 2 0 0 1-2-2z"))
+    val Downloads = icon(2f, S("M12 3v12"), S("M7 10l5 5 5-5"), S("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"))
+    val Library = icon(
+        2f,
+        S(rect(3.5f, 3.5f, 7f, 7f, 2f)), S(rect(13.5f, 3.5f, 7f, 7f, 2f)),
+        S(rect(3.5f, 13.5f, 7f, 7f, 2f)), S(rect(13.5f, 13.5f, 7f, 7f, 2f)),
+    )
+    val Settings = icon(
+        2f,
+        S("M4 7h9"), S("M17.5 7H20"), S(circle(15.2f, 7f, 2.2f)),
+        S("M4 17h2.5"), S("M11 17h9"), S(circle(8.8f, 17f, 2.2f)),
+    )
+    val External = icon(
+        2f,
+        S("M14 4h6v6"), S("M20 4l-9 9"),
+        S("M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"),
+    )
+    val Folder = icon(2f, S("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"))
+    val Video = icon(2f, S(rect(3f, 5f, 18f, 14f, 3f)), F("M10 9.5v5l4.5-2.5z"))
+    val Minus = icon(2.4f, S("M6 12h12"))
+    val Plus = icon(2.4f, S("M6 12h12M12 6v12"))
+    val Alert = icon(2f, S(circle(12f, 12f, 9f)), S("M12 7.5v5.5"), S("M12 16.5v.01"))
+    val Retry = icon(2.2f, S("M20 12a8 8 0 1 1-2.34-5.66"), S("M20 4v5h-5"))
+    val Chevron = icon(2.2f, S("M9 6l6 6-6 6"))
+    val Check = icon(2.4f, S("M20 6 9 17l-5-5"))
+
+    /** The Claw, from Logo.dc.html: a 120-unit box with the mark dropped 13.5. */
+    val Claw: ImageVector = ImageVector.Builder(
+        defaultWidth = 24.dp, defaultHeight = 24.dp,
+        viewportWidth = 120f, viewportHeight = 120f,
+    ).apply {
+        addGroup(translationY = 13.5f)
+        listOf("M60 16V38", "M45 38H75", "M47 38L30 53L37 77", "M73 38L90 53L83 77").forEach {
             addPath(
                 pathData = addPathNodes(it),
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = width,
+                strokeLineWidth = 9f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             )
         }
+        addPath(
+            pathData = addPathNodes("M48 55H72L60 72Z"),
+            fill = SolidColor(Color.Black),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 6f,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+        clearGroup()
     }.build()
-
-private fun filled(vararg d: String): ImageVector =
-    ImageVector.Builder(
-        defaultWidth = 24.dp, defaultHeight = 24.dp,
-        viewportWidth = 24f, viewportHeight = 24f,
-    ).apply {
-        d.forEach { addPath(pathData = addPathNodes(it), fill = SolidColor(Color.Black)) }
-    }.build()
-
-object GIcon {
-    val Logo = stroked("M12 4v11", "m7 11 5 5 5-5", "M5 20h14", width = 2.2f)
-    val Download = stroked("M12 3v12", "m7 11 5 5 5-5", "M4 21h16")
-    val Search = stroked("M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14", "m20 20-3.2-3.2")
-    val Link = stroked(
-        "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
-        "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
-        width = 1.8f,
-    )
-    val Check = stroked("M20 6 9 17l-5-5", width = 2.2f)
-    val ChevronRight = stroked("m9 18 6-6-6-6", width = 2f)
-    val ChevronLeft = stroked("m15 18-6-6 6-6", width = 2f)
-    val ChevronDown = stroked("m6 9 6 6 6-6", width = 2f)
-    val Close = stroked("M18 6 6 18", "m6 6 12 12", width = 2f)
-    val Clock = stroked("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 7v5l3 2", width = 1.8f)
-    val Pause = stroked("M9 5v14", "M15 5v14", width = 2f)
-    val Home = stroked("m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")
-    val Library = stroked(
-        "M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 3 8.5v-4A1.5 1.5 0 0 1 4.5 3z",
-        "M15.5 3h4A1.5 1.5 0 0 1 21 4.5v4A1.5 1.5 0 0 1 19.5 10h-4A1.5 1.5 0 0 1 14 8.5v-4A1.5 1.5 0 0 1 15.5 3z",
-        "M4.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 8.5 21h-4A1.5 1.5 0 0 1 3 19.5v-4A1.5 1.5 0 0 1 4.5 14z",
-        "M15.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5z",
-    )
-    val Settings = stroked(
-        "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
-        "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.2.61.77 1 1.42 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z",
-    )
-    val CheckCircle = stroked("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "m8.5 12 2.5 2.5 4.5-5", width = 2f)
-    val Retry = stroked("M21 12a9 9 0 1 1-3-6.7", "M21 4v5h-5", width = 2f)
-    val Trash = stroked("M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3", width = 1.8f)
-    val MoreVertical = stroked("M12 4.6a.4.4 0 1 0 0 .8a.4.4 0 1 0 0-.8", "M12 11.6a.4.4 0 1 0 0 .8a.4.4 0 1 0 0-.8", "M12 18.6a.4.4 0 1 0 0 .8a.4.4 0 1 0 0-.8", width = 2f)
-    val MusicNote = stroked("M9 18V5l12-2v13", "M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6", "M18 13a3 3 0 1 0 0 6a3 3 0 1 0 0-6", width = 1.5f)
-    val SkipBack = stroked("M11 5 4 12l7 7z", "M20 5v14", width = 1.8f)
-    val SkipForward = stroked("m13 5 7 7-7 7z", "M4 5v14", width = 1.8f)
-
-    val PlayTriangle = filled("m10 8 6 4-6 4z")
-    val PlayLarge = filled("m8 5 11 7-11 7z")
 }

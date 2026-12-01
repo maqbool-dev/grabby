@@ -1,238 +1,185 @@
 package dev.azm.grabby.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
-import dev.azm.grabby.data.AudioPlayer
 import dev.azm.grabby.data.DownloadRepository
 import dev.azm.grabby.data.Errors
-import dev.azm.grabby.data.YtDlpEngine
 import dev.azm.grabby.model.JobState
 import dev.azm.grabby.model.LibraryItem
 import dev.azm.grabby.model.MediaInfo
 import dev.azm.grabby.model.Mode
-import dev.azm.grabby.ui.components.*
+import dev.azm.grabby.ui.components.FloatingNav
+import dev.azm.grabby.ui.components.GrainOverlay
+import dev.azm.grabby.ui.components.SavedToast
+import dev.azm.grabby.ui.components.Tab
 import dev.azm.grabby.ui.screens.*
-import dev.azm.grabby.ui.theme.G
+import dev.azm.grabby.ui.theme.D
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private enum class Screen { ONBOARDING, HOME, SEARCH, DOWNLOADS, LIBRARY, PLAYER, SETTINGS }
 
 @Composable
 fun GrabbyRoot(
     repo: DownloadRepository,
-    player: AudioPlayer,
     ytdlpVersion: String?,
     updatingEngine: Boolean,
     engineMessage: String?,
     onUpdateEngine: () -> Unit,
     sharedUrl: String?,
+    onSharedConsumed: () -> Unit,
     onReadClipboard: () -> String?,
     onPickCookies: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenMedia: (LibraryItem) -> Unit,
-    onShare: (String) -> Unit,
-    onPlay: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val prefs = repo.prefs
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    var screen by rememberSaveable {
-        mutableStateOf(if (prefs.onboarded) Screen.HOME else Screen.ONBOARDING)
-    }
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var grab by remember { mutableStateOf<Pair<MediaInfo, Mode>?>(null) }
     var url by rememberSaveable { mutableStateOf("") }
-    var fetching by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var pending by remember { mutableStateOf<MediaInfo?>(null) }
-    var mode by remember { mutableStateOf(Mode.VIDEO) }
-    var quality by remember { mutableStateOf(prefs.videoQuality) }
-    var libraryVideoTab by rememberSaveable { mutableStateOf(true) }
-    var nowPlaying by remember { mutableStateOf<LibraryItem?>(null) }
-    val recentSearches = remember { mutableStateListOf<String>() }
+    var probing by remember { mutableStateOf(false) }
+    var probeError by remember { mutableStateOf<String?>(null) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { repo.refreshLibrary() }
 
-    // A link shared from another app lands straight in the field and fetches.
+    fun fetch(target: String) {
+        val link = target.trim()
+        if (link.isBlank() || probing) return
+        focus.clearFocus()
+        keyboard?.hide()
+        probing = true
+        probeError = null
+        scope.launch {
+            repo.probe(link)
+                .onSuccess { grab = it to (if (it.hasVideo) Mode.VIDEO else Mode.AUDIO); url = "" }
+                .onFailure { probeError = Errors.human(it.message) }
+            probing = false
+        }
+    }
+
+    // A link shared from another app goes straight to the format picker.
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
+            tab = Tab.HOME
             url = sharedUrl
-            screen = Screen.HOME
+            onSharedConsumed()
+            fetch(sharedUrl)
         }
     }
 
-    fun fetch() {
-        val target = url.trim()
-        if (target.isBlank() || fetching) return
-        fetching = true
-        error = null
-        scope.launch {
-            YtDlpEngine.probe(repo.context(), target, repo.cookies())
-                .onSuccess { info ->
-                    pending = info
-                    mode = if (info.hasVideo) Mode.VIDEO else Mode.AUDIO
-                    quality = if (mode == Mode.VIDEO) defaultVideoKey(info, prefs.videoQuality)
-                              else prefs.audioBitrate
-                    if (recentSearches.none { it == target }) recentSearches.add(0, target)
-                }
-                .onFailure { error = Errors.human(it.message) }
-            fetching = false
-        }
+    BackHandler(enabled = grab != null || tab != Tab.HOME) {
+        if (grab != null) grab = null else tab = Tab.HOME
     }
 
-    val currentTab = when (screen) {
-        Screen.DOWNLOADS -> Tab.DOWNLOADS
-        Screen.LIBRARY -> Tab.LIBRARY
-        Screen.SETTINGS -> Tab.SETTINGS
-        else -> Tab.HOME
-    }
-    val showTabs = screen in setOf(Screen.HOME, Screen.DOWNLOADS, Screen.LIBRARY, Screen.SETTINGS)
+    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 66dp bar + 16dp margin + a little air, so the last row clears the pill.
+    val bottomPadding = navInset + 106.dp
 
-    Box(Modifier.fillMaxSize().background(G.White)) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) {
-                when (screen) {
-                    Screen.ONBOARDING -> OnboardingScreen {
-                        prefs.onboarded = true
-                        screen = Screen.HOME
-                    }
+    Box(Modifier.fillMaxSize().background(D.Ground)) {
+        when (tab) {
+            Tab.HOME -> HomeScreen(
+                clip = repo.clip.takeIf { prefs.watchClipboard },
+                url = url,
+                onUrlChange = { url = it; probeError = null },
+                probing = probing,
+                probeError = probeError,
+                onPaste = { onReadClipboard()?.let { url = it; fetch(it) } },
+                onSubmit = { fetch(url) },
+                active = repo.jobs.filter { it.state == JobState.RUNNING } +
+                    repo.jobs.filter { it.state == JobState.PAUSED } +
+                    repo.jobs.filter { it.state == JobState.QUEUED },
+                activeCount = repo.badgeCount,
+                onPause = { repo.pause(it.id) },
+                onResume = { repo.resume(it.id) },
+                recent = repo.library.take(8),
+                onGrabClip = { mode -> repo.clip?.info?.let { grab = it to mode } },
+                onDismissClip = repo::dismissClip,
+                onSearch = { searchOpen = true; tab = Tab.LIBRARY },
+                onOpenDownloads = { tab = Tab.DOWNLOADS },
+                onOpenLibrary = { tab = Tab.LIBRARY },
+                onOpenItem = onOpenMedia,
+                bottomPadding = bottomPadding,
+            )
 
-                    Screen.HOME -> HomeScreen(
-                        url = url,
-                        onUrlChange = { url = it; error = null },
-                        fetching = fetching,
-                        error = error,
-                        recent = repo.jobs.take(3),
-                        onPaste = { onReadClipboard()?.let { url = it; fetch() } },
-                        onFetch = ::fetch,
-                        onSearch = { screen = Screen.SEARCH },
-                        onSeeAll = { screen = Screen.LIBRARY },
-                        onOpenRecent = { job ->
-                            if (job.state == JobState.COMPLETED && job.mode == Mode.AUDIO) {
-                                job.filePath?.let { path ->
-                                    nowPlaying = LibraryItem(
-                                        uri = path, title = job.title, meta = job.meta,
-                                        isAudio = true, sizeBytes = 0,
-                                    )
-                                    onPlay(path)
-                                    screen = Screen.PLAYER
-                                }
-                            } else screen = Screen.DOWNLOADS
-                        },
-                    )
+            Tab.DOWNLOADS -> DownloadsScreen(
+                jobs = repo.jobs,
+                throughput = repo.throughput,
+                onPause = { repo.pause(it.id) },
+                onResume = { repo.resume(it.id) },
+                onPauseAll = repo::pauseAll,
+                onResumeAll = repo::resumeAll,
+                onRetry = { repo.retry(it.id) },
+                onRemove = { repo.remove(it.id) },
+                bottomPadding = bottomPadding,
+            )
 
-                    Screen.SEARCH -> SearchScreen(
-                        recentSearches = recentSearches,
-                        onBack = { screen = Screen.HOME },
-                        onOpenSource = onOpenUrl,
-                        onPickRecent = { url = it; screen = Screen.HOME; fetch() },
-                        onClearRecent = { recentSearches.remove(it) },
-                    )
+            Tab.LIBRARY -> LibraryScreen(
+                items = repo.library,
+                searchOpen = searchOpen,
+                onSearchOpen = { searchOpen = it },
+                onOpen = onOpenMedia,
+                bottomPadding = bottomPadding,
+            )
 
-                    Screen.DOWNLOADS -> DownloadsScreen(
-                        jobs = repo.jobs,
-                        onCancel = { repo.cancel(it.id) },
-                        onRetry = { repo.retry(it.id) },
-                        onRemove = { repo.remove(it.id) },
-                    )
-
-                    Screen.LIBRARY -> LibraryScreen(
-                        items = repo.library,
-                        videoTab = libraryVideoTab,
-                        onTab = { libraryVideoTab = it },
-                        onOpen = { item ->
-                            if (item.isAudio) {
-                                nowPlaying = item
-                                onPlay(item.uri)
-                                screen = Screen.PLAYER
-                            } else onOpenMedia(item)
-                        },
-                    )
-
-                    Screen.PLAYER -> PlayerScreen(
-                        player = player,
-                        title = nowPlaying?.title ?: "Nothing playing",
-                        meta = nowPlaying?.meta ?: "",
-                        onBack = { screen = Screen.LIBRARY },
-                        onShare = { nowPlaying?.let { onShare(it.uri) } },
-                    )
-
-                    Screen.SETTINGS -> SettingsScreen(
-                        prefs = prefs,
-                        storageUsed = repo.storageUsed,
-                        fileCount = repo.library.size,
-                        saveLocation = repo.downloadDir.absolutePath,
-                        ytdlpVersion = ytdlpVersion,
-                        updatingEngine = updatingEngine,
-                        engineMessage = engineMessage,
-                        onPickCookies = onPickCookies,
-                        onUpdateEngine = onUpdateEngine,
-                    )
-                }
-            }
-
-            if (showTabs) {
-                TabBar(currentTab, repo.activeCount) { tab ->
-                    screen = when (tab) {
-                        Tab.HOME -> Screen.HOME
-                        Tab.DOWNLOADS -> Screen.DOWNLOADS
-                        Tab.LIBRARY -> Screen.LIBRARY
-                        Tab.SETTINGS -> Screen.SETTINGS
-                    }
-                }
-            }
+            Tab.SETTINGS -> SettingsScreen(
+                prefs = prefs,
+                ytdlpVersion = ytdlpVersion,
+                updatingEngine = updatingEngine,
+                engineMessage = engineMessage,
+                onParallelChanged = repo::pump,
+                onPickCookies = onPickCookies,
+                onUpdateEngine = onUpdateEngine,
+                bottomPadding = bottomPadding,
+            )
         }
 
-        val toast = repo.toast.value
-        if (toast.isNotBlank()) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = if (showTabs) 82.dp else 24.dp),
-            ) {
-                GrabbyToast(toast) { repo.clearToast(); screen = Screen.LIBRARY }
-            }
+        if (grab == null) {
+            FloatingNav(
+                current = tab,
+                badge = repo.badgeCount,
+                onSelect = { tab = it; if (it != Tab.LIBRARY) searchOpen = false },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+            )
+        }
+
+        val toast = repo.toast
+        if (toast.isNotBlank() && grab == null) {
+            SavedToast(
+                toast,
+                onView = { repo.clearToast(); tab = Tab.LIBRARY },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 94.dp),
+            )
             LaunchedEffect(toast) { delay(4000); repo.clearToast() }
         }
+
+        grab?.let { (info, mode) ->
+            GrabScreen(
+                info = info,
+                initialMode = mode,
+                prefs = prefs,
+                onClose = { grab = null },
+                onOpenOriginal = { onOpenUrl(info.url) },
+                onDownload = { m, quality, label, audio, kbps ->
+                    repo.enqueue(info, m, quality, label, audio, kbps)
+                    if (repo.clip?.url == info.url) repo.dismissClip()
+                    grab = null
+                    tab = Tab.DOWNLOADS
+                },
+            )
+        }
+
+        // The film grain sits over everything, as in the design; it takes no touches.
+        GrainOverlay()
     }
-
-    pending?.let { info ->
-        FormatSheet(
-            info = info,
-            mode = mode,
-            selectedKey = quality,
-            onMode = { next ->
-                mode = next
-                quality = if (next == Mode.VIDEO) defaultVideoKey(info, prefs.videoQuality)
-                          else prefs.audioBitrate
-            },
-            onSelect = { quality = it },
-            onDownload = {
-                repo.enqueue(info, mode, quality, qualityLabel(info, mode, quality))
-                pending = null
-                url = ""
-                screen = Screen.DOWNLOADS
-            },
-            onDismiss = { pending = null },
-        )
-    }
-}
-
-/** Falls back to the closest tier when the preferred quality is not on offer. */
-private fun defaultVideoKey(info: MediaInfo, preferred: String): String {
-    if (preferred == "Best available") return "best"
-    val wanted = preferred.removeSuffix("p").toIntOrNull() ?: return "best"
-    val match = info.tiers.firstOrNull { it.shortSide == wanted }
-        ?: info.tiers.firstOrNull { it.shortSide <= wanted }
-    return match?.key ?: "best"
-}
-
-/** Turns a selector key back into something worth showing in the queue. */
-private fun qualityLabel(info: MediaInfo, mode: Mode, key: String): String = when {
-    mode == Mode.AUDIO -> "$key kbps"
-    key == "best" -> "best"
-    else -> info.tiers.firstOrNull { it.key == key }?.label
-        ?: (key.removePrefix("h") + "p")
 }

@@ -26,21 +26,50 @@ cd android
 Requires JDK 17 and the Android SDK. `local.properties` points at the SDK and is
 deliberately not committed.
 
-## Screens
+## Design
 
-Implemented from `Grabby.dc.html`, one composable per screen:
+2.0 implements the "Darkroom" redesign from the Claude Design canvas *Grabby —
+Redesign*: a dark ground, one switchable accent (Lime, Ember, Ice, Lilac), Space
+Grotesk headings over Inter with JetBrains Mono for data, segmented progress
+bars, a floating pill nav, the design's own film-grain texture, and the **Claw**
+mark as the launcher icon. Fonts are bundled under the OFL (licences in
+`app/src/main/assets/licenses/`).
 
-- **Onboarding** — first run only, then never again
-- **Home** — paste a link, source chips, recent downloads
-- **Search** — browse a source, recent links
-- **Format sheet** — video/audio toggle and the resolutions the link actually offers
-- **Downloads** — active progress, queued, failed with retry, completed
-- **Library** — video/audio tabs over what is on disk
-- **Player** — real playback of downloaded audio via `MediaPlayer`
-- **Settings** — quality defaults, Wi-Fi only, cookies file, storage
+- **Home** — the clipboard card, a manual link field, what is downloading now,
+  and recent saves
+- **Grab** — the format sheet over a blurred wash of the clip's own frame
+- **Downloads** — live throughput graph, active downloads with pause/resume,
+  and the queue
+- **Library** — a cover grid filtered by kind or source, with search
+- **Settings** — download defaults, automation, accent, and the engine controls
 
-The format list is built from the link's real formats rather than a fixed menu,
-so a 4K source offers 2160p and a 480p source does not.
+Every option on the Grab sheet comes from the link's real formats. With **Prefer
+MP4** on, tiers that only exist as VP9/AV1 are left off rather than offered and
+silently downgraded, and the sheet says what turning it off would unlock.
+
+## Watch clipboard
+
+Copy a link anywhere, open Grabby, and a ready-to-grab card is waiting. Android
+10+ only lets an app read the clipboard while it has focus, and Android 12+ shows
+a "pasted from your clipboard" notice on every read — so Grabby reads as little
+as possible:
+
+1. An unchanged clip is recognised by its timestamp alone and never re-read.
+2. On Android 12+, the system's own link classifier rules out clips with no link
+   in them, without reading them.
+3. A new clip that might hold a link is read **once**, then probed in the
+   background to fill the card in.
+
+Turn it off in Settings › Automation.
+
+## The queue
+
+- **Parallel downloads** (1–5, default 3) — the rest wait in the queue.
+- **Pause/resume** — yt-dlp cannot pause, so pausing stops it and keeps the
+  partial file; resuming starts it again in the same folder and it carries on.
+  Each job gets its own folder, so parallel downloads can never collide.
+- **Wi-Fi only** holds the queue on mobile data and releases it when Wi-Fi
+  returns.
 
 ## Carried over from the desktop build
 
@@ -64,13 +93,17 @@ session raises the limit a lot. On the desktop app this was the difference betwe
 ## Storage
 
 Finished downloads are published through MediaStore into **Movies/Grabby** or
-**Music/Grabby**, so they appear in the gallery and in every other app, and
+**Music/Grabby** (or DCIM/Podcasts, chosen on the Grab sheet), so they appear in the gallery and in every other app, and
 survive uninstalling Grabby. No storage permission is needed for this.
 
 They are downloaded to the app's own folder first, because yt-dlp needs a real
 filesystem path to write to, then moved. On Android 9 and older, which predates
 this MediaStore API, files stay in the app folder and the Library still lists
 them — they just will not show up in the gallery.
+
+File names follow Settings › File names (`{title} – {uploader}` by default).
+Audio can be MP3, or M4A/Opus when the source has that stream — those are
+rewrapped, not re-encoded.
 
 Video is remuxed to MP4 by default. MKV holds the higher-quality streams that
 YouTube often serves, but almost nothing on Android will play it — turn off

@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dev.azm.grabby.data.AudioPlayer
 import dev.azm.grabby.data.DownloadRepository
 import dev.azm.grabby.data.Prefs
 import dev.azm.grabby.data.YtDlpEngine
@@ -21,7 +20,6 @@ class GrabbyApp : Application() {
         private set
     lateinit var repository: DownloadRepository
         private set
-    val audioPlayer = AudioPlayer()
 
     var ytdlpVersion: String? by mutableStateOf(null)
         private set

@@ -36,7 +36,7 @@ class DownloadService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("Grabby")
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_claw)
             .setOngoing(true)
             .build()
     }

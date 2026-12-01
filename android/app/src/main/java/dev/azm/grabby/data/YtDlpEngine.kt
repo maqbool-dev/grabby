@@ -5,6 +5,9 @@ import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.mapper.VideoFormat
+import dev.azm.grabby.model.AudioFormat
+import dev.azm.grabby.model.AudioSource
 import dev.azm.grabby.model.MediaInfo
 import dev.azm.grabby.model.Mode
 import dev.azm.grabby.model.VideoTier
@@ -12,6 +15,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+
+/** Everything needed to run one download, independent of the queue. */
+data class DownloadSpec(
+    val url: String,
+    val mode: Mode,
+    /** "best", or the short side of the wanted resolution ("720"). */
+    val quality: String,
+    /** Portrait sources are filtered on width, landscape on height. */
+    val portrait: Boolean,
+    val audioFormat: AudioFormat,
+    val mp3Kbps: Int,
+    val preferMp4: Boolean,
+    val fileNames: String,
+)
 
 /**
  * Wraps the bundled yt-dlp. The argument choices here are the ones the desktop
@@ -51,6 +68,16 @@ object YtDlpEngine {
         "connection reset", "connection aborted",
         "timed out", "timeout", "temporary failure",
     )
+
+    // Markers injected through yt-dlp's own templates, so progress and the final
+    // path arrive as delimited records rather than log text to be scraped. This
+    // is the same protocol the macOS build uses.
+    private const val PROGRESS = "@P@"
+    private const val DONE = "@DONE@"
+    private const val PROGRESS_TEMPLATE =
+        "download:$PROGRESS%(progress.status)s|%(progress.downloaded_bytes)s|" +
+            "%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|" +
+            "%(progress.eta)s|%(info.vcodec)s|%(info.acodec)s"
 
     suspend fun ensureInit(context: Context) = withContext(Dispatchers.IO) {
         if (ready) return@withContext
@@ -100,28 +127,28 @@ object YtDlpEngine {
                     cookies?.let { addOption("--cookies", it.absolutePath) }
                 }
                 val info = YoutubeDL.getInfo(request)
-
                 val formats = info.formats.orEmpty()
-                val bestAudio = formats
-                    .filter { it.acodec.isPresent() && !it.vcodec.isPresent() }
-                    .maxOfOrNull { it.bestSize() } ?: 0L
 
-                // Collapse to one entry per resolution, keeping the largest estimate
-                // so the sheet can show a believable size.
+                val audioOnly = formats.filter { it.acodec.isPresent() && !it.vcodec.isPresent() }
+                val bestAudio = audioOnly.maxOfOrNull { it.bestSize() } ?: 0L
+
+                // Group by the short side so a portrait and a landscape encode of the
+                // same quality do not become two separate rows.
                 val tiers = formats
                     .filter { it.vcodec.isPresent() && it.height > 0 }
-                    // Group by the short side so a portrait and landscape encode of
-                    // the same quality do not become two separate rows.
                     .groupBy { if (it.width > 0) minOf(it.width, it.height) else it.height }
                     .map { (_, group) ->
-                        val best = group.maxByOrNull { it.bestSize() } ?: group.first()
+                        val biggest = group.maxByOrNull { it.bestSize() } ?: group.first()
+                        val h264 = group.firstOrNull { it.vcodec.orEmpty().startsWith("avc") }
                         val progressive = group.any { it.acodec.isPresent() }
-                        val video = group.maxOfOrNull { it.bestSize() } ?: 0L
+                        val video = biggest.bestSize()
                         VideoTier(
-                            height = best.height,
-                            width = best.width,
+                            height = biggest.height,
+                            width = biggest.width,
                             fps = group.maxOfOrNull { it.fps } ?: 0,
                             bytes = if (progressive) video else video + bestAudio,
+                            // Report the codec a Prefer-MP4 download will actually get.
+                            vcodec = (h264 ?: biggest).vcodec,
                         )
                     }
                     .sortedByDescending { it.shortSide }
@@ -135,6 +162,16 @@ object YtDlpEngine {
                     source = info.extractorKey ?: info.extractor,
                     tiers = tiers,
                     bestAudioBytes = bestAudio,
+                    // Offer M4A and Opus only when the source has that stream; otherwise
+                    // "no re-encode" would be a lie and yt-dlp would transcode.
+                    m4a = audioOnly
+                        .filter { it.ext == "m4a" || it.acodec.orEmpty().startsWith("mp4a") }
+                        .maxByOrNull { it.abr }
+                        ?.let { AudioSource(it.abr, it.bestSize()) },
+                    opus = audioOnly
+                        .filter { it.acodec.orEmpty().startsWith("opus") }
+                        .maxByOrNull { it.abr }
+                        ?.let { AudioSource(it.abr, it.bestSize()) },
                 )
             }
         }
@@ -142,49 +179,57 @@ object YtDlpEngine {
     private fun String?.isPresent(): Boolean =
         this != null && this.isNotBlank() && this != "none" && this != "NA"
 
-    private fun com.yausername.youtubedl_android.mapper.VideoFormat.bestSize(): Long =
+    private fun VideoFormat.bestSize(): Long =
         if (fileSize > 0) fileSize else fileSizeApproximate
 
     // -------------------------------------------------------------- downloads
 
-    data class Progress(val fraction: Float, val etaSeconds: Long, val line: String)
+    /** One progress record from the template above. */
+    data class Progress(
+        val fraction: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val speedBps: Double,
+        val etaSec: Long,
+    )
 
     /**
-     * Runs a download, re-running yt-dlp from scratch when the failure looks like
-     * throttling. Returns the final file path.
+     * Runs a download into [workDir], re-running yt-dlp from scratch when the
+     * failure looks like throttling. Returns the finished file.
      */
     suspend fun download(
         context: Context,
-        url: String,
-        mode: Mode,
-        quality: String,
-        preferMp4: Boolean,
-        destination: File,
+        spec: DownloadSpec,
+        workDir: File,
         cookies: File?,
         processId: String,
         onAttempt: (Int) -> Unit,
         onWaiting: (Int, Int) -> Unit,
         onProgress: (Progress) -> Unit,
-    ): Result<String> = withContext(Dispatchers.IO) {
+    ): Result<File> = withContext(Dispatchers.IO) {
         ensureInit(context)
         initError?.let { return@withContext Result.failure(IllegalStateException(it)) }
-        destination.mkdirs()
+        workDir.mkdirs()
 
         var lastError: Throwable? = null
 
         for (attempt in 1..MAX_ATTEMPTS) {
             onAttempt(attempt)
-            val before = finishedFiles(destination).map { it.absolutePath }.toSet()
+            val meter = Meter()
+            var finalPath: String? = null
+
             val outcome = runCatching {
-                val request = buildRequest(url, mode, quality, preferMp4, destination, cookies)
-                YoutubeDL.execute(request, processId) { pct, eta, line ->
-                    onProgress(Progress((pct / 100f).coerceIn(0f, 1f), eta, line))
+                YoutubeDL.execute(buildRequest(spec, workDir, cookies), processId) { _, _, line ->
+                    when {
+                        line.contains(DONE) -> finalPath = line.substringAfter(DONE).trim()
+                        line.contains(PROGRESS) -> meter.read(line.substringAfter(PROGRESS))
+                            ?.let(onProgress)
+                    }
                 }
-                // Diff the folder rather than taking the newest file, so two
-                // downloads finishing together cannot be attributed to each other.
-                val appeared = finishedFiles(destination).filter { it.absolutePath !in before }
-                (appeared.maxByOrNull { it.lastModified() } ?: finishedFiles(destination)
-                    .maxByOrNull { it.lastModified() })?.absolutePath
+                // Each job downloads into its own folder, so whatever finished file is
+                // in it is ours — the printed path is just the precise version of that.
+                finalPath?.let(::File)?.takeIf { it.exists() }
+                    ?: finishedFiles(workDir).maxByOrNull { it.lastModified() }
                     ?: throw IllegalStateException("Download finished but no file appeared")
             }
 
@@ -194,7 +239,10 @@ object YtDlpEngine {
             )
             lastError = error
 
-            if (error is InterruptedException) return@withContext Result.failure(error)
+            // A pause or cancel kills the process; that is not a failure to retry.
+            if (error is InterruptedException || error is YoutubeDL.CanceledException) {
+                return@withContext Result.failure(error)
+            }
             val text = (error.message ?: "").lowercase()
             val worthRetrying = TRANSIENT.any { text.contains(it) }
             if (!worthRetrying || attempt == MAX_ATTEMPTS) break
@@ -207,54 +255,121 @@ object YtDlpEngine {
         Result.failure(lastError ?: IllegalStateException("Download failed"))
     }
 
-    private fun buildRequest(
-        url: String,
-        mode: Mode,
-        quality: String,
-        preferMp4: Boolean,
-        destination: File,
-        cookies: File?,
-    ) = YoutubeDLRequest(url).apply {
-        addOption("--no-playlist")
-        addOption("--extractor-args", YOUTUBE_CLIENTS)
-        addOption("--socket-timeout", "20")
-        addOption("--retries", "5")
-        addOption("--fragment-retries", "10")
-        addOption("--no-mtime")
-        addOption("--embed-metadata")
-        addOption("-o", File(destination, "%(title).150B [%(id)s].%(ext)s").absolutePath)
-        cookies?.let { addOption("--cookies", it.absolutePath) }
+    /**
+     * Folds the separate video and audio downloads of an adaptive pair into one
+     * forward-moving fraction. Each half runs 0→100% on its own; weighting them
+     * stops the bar resetting to zero halfway through.
+     */
+    private class Meter {
+        private var sawVideoStream = false
+        private var floor = 0f
 
-        when (mode) {
-            Mode.AUDIO -> {
-                addOption("-f", "bestaudio/best")
-                addOption("-x")
-                addOption("--audio-format", "mp3")
-                addOption("--audio-quality", quality + "K")
-                addOption("--embed-thumbnail")
+        fun read(payload: String): Progress? {
+            val f = payload.split('|')
+            if (f.size < 6) return null
+            fun num(i: Int) = f.getOrNull(i)?.trim()?.takeUnless { it == "NA" || it == "None" }
+                ?.toDoubleOrNull()
+
+            val done = num(1)?.toLong() ?: 0L
+            val total = (num(2) ?: num(3))?.toLong() ?: 0L
+            val stream = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+
+            val hasVideo = present(f.getOrNull(6))
+            val hasAudio = present(f.getOrNull(7))
+            if (hasVideo && !hasAudio) sawVideoStream = true
+
+            val item = when {
+                hasVideo && !hasAudio -> stream * VIDEO_SHARE
+                hasAudio && !hasVideo && sawVideoStream -> VIDEO_SHARE + stream * (1 - VIDEO_SHARE)
+                else -> stream
             }
-            Mode.VIDEO -> {
-                val height = quality.removePrefix("h").toIntOrNull()
-                val selector = when {
-                    height == null && preferMp4 ->
-                        "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
-                    height == null -> "bv*+ba/b"
-                    preferMp4 ->
-                        "bv*[height<=$height][vcodec^=avc1]+ba[acodec^=mp4a]/" +
-                            "bv*[height<=$height][ext=mp4]+ba[ext=m4a]/" +
-                            "bv*[height<=$height]+ba/b[height<=$height]/b"
-                    else -> "bv*[height<=$height]+ba/b[height<=$height]/b"
+            floor = maxOf(floor, item)
+            return Progress(floor, done, total, num(4) ?: 0.0, num(5)?.toLong() ?: 0L)
+        }
+
+        private fun present(codec: String?) =
+            codec != null && codec.isNotBlank() && codec != "none" && codec != "NA"
+
+        companion object { const val VIDEO_SHARE = 0.92f }
+    }
+
+    private fun buildRequest(spec: DownloadSpec, workDir: File, cookies: File?) =
+        YoutubeDLRequest(spec.url).apply {
+            addOption("--no-playlist")
+            addOption("--extractor-args", YOUTUBE_CLIENTS)
+            addOption("--socket-timeout", "20")
+            addOption("--retries", "5")
+            addOption("--fragment-retries", "10")
+            addOption("--no-mtime")
+            addOption("--embed-metadata")
+            addOption("--newline")
+            addOption("--progress")
+            addOption("--progress-template", PROGRESS_TEMPLATE)
+            // --print implies --quiet and --simulate; --progress and --no-simulate
+            // undo both, leaving just our two kinds of record on stdout.
+            addOption("--print", "after_move:$DONE%(filepath)s")
+            addOption("--no-simulate")
+            addOption("-o", File(workDir, outputTemplate(spec.fileNames)).absolutePath)
+            cookies?.let { addOption("--cookies", it.absolutePath) }
+
+            when (spec.mode) {
+                Mode.AUDIO -> when (spec.audioFormat) {
+                    AudioFormat.MP3 -> {
+                        addOption("-f", "bestaudio/best")
+                        addOption("-x")
+                        addOption("--audio-format", "mp3")
+                        addOption("--audio-quality", "${spec.mp3Kbps}K")
+                        addOption("--embed-thumbnail")
+                    }
+                    // Picking the matching stream means -x only rewraps it.
+                    AudioFormat.M4A -> {
+                        addOption("-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best")
+                        addOption("-x")
+                        addOption("--audio-format", "m4a")
+                    }
+                    AudioFormat.OPUS -> {
+                        addOption("-f", "bestaudio[acodec^=opus]/bestaudio/best")
+                        addOption("-x")
+                        addOption("--audio-format", "opus")
+                    }
                 }
-                addOption("-f", selector)
-                // Force the container home even when the fallback picks something
-                // exotic: an MKV plays nowhere on a stock Android install.
-                if (preferMp4) addOption("--remux-video", "mp4")
-                // MP4 when the winning streams fit one, MKV when they do not —
-                // YouTube's best is often VP9/AV1 with Opus, which MP4 cannot hold.
-                addOption("--merge-output-format", if (preferMp4) "mp4" else "mp4/mkv")
+                Mode.VIDEO -> {
+                    addOption("-f", videoSelector(spec))
+                    // Force the container home even when the fallback picks something
+                    // exotic: an MKV plays nowhere on a stock Android install.
+                    if (spec.preferMp4) addOption("--remux-video", "mp4")
+                    addOption("--merge-output-format", if (spec.preferMp4) "mp4" else "mp4/mkv")
+                }
             }
         }
+
+    private fun videoSelector(spec: DownloadSpec): String {
+        val limit = spec.quality.toIntOrNull()
+        // A 720×1280 reel has height 1280, so [height<=720] would skip it entirely.
+        val axis = if (spec.portrait) "width" else "height"
+        val cap = if (limit != null) "[$axis<=$limit]" else ""
+        return if (spec.preferMp4) {
+            "bv*$cap[vcodec^=avc1]+ba[acodec^=mp4a]/bv*$cap[ext=mp4]+ba[ext=m4a]/" +
+                "bv*$cap+ba/b$cap/b"
+        } else {
+            "bv*$cap+ba/b$cap/b"
+        }
     }
+
+    /** Maps the Settings choice to a yt-dlp output template. */
+    fun outputTemplate(choice: String): String = when (choice) {
+        "{title}" -> "%(title).150B.%(ext)s"
+        "{uploader} – {title}" -> "%(uploader,channel|unknown).60B – %(title).120B.%(ext)s"
+        "{title} [{id}]" -> "%(title).150B [%(id)s].%(ext)s"
+        else -> "%(title).120B – %(uploader,channel|unknown).60B.%(ext)s"
+    }
+
+    val FILE_NAME_CHOICES = listOf(
+        "{title} – {uploader}",
+        "{uploader} – {title}",
+        "{title}",
+        "{title} [{id}]",
+    )
 
     fun cancel(processId: String) {
         runCatching { YoutubeDL.destroyProcessById(processId) }
@@ -262,6 +377,9 @@ object YtDlpEngine {
 
     private fun finishedFiles(dir: File): List<File> =
         dir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            ?.filter {
+                it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") &&
+                    !it.name.contains(".part-Frag") && !it.name.endsWith(".temp")
+            }
             .orEmpty()
 }

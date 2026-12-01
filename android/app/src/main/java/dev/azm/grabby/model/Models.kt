@@ -2,28 +2,23 @@ package dev.azm.grabby.model
 
 enum class Mode { VIDEO, AUDIO }
 
-/** One selectable output, shown as a row in the format sheet. */
-data class FormatOption(
-    val key: String,
-    val label: String,
-    val detail: String,
-    val sizeLabel: String,
-)
+enum class AudioFormat(val ext: String, val label: String) {
+    MP3("mp3", "MP3"),
+    M4A("m4a", "M4A"),
+    OPUS("opus", "OPUS"),
+}
 
-/**
- * [height] is yt-dlp's own height and is what the format selector filters on.
- * [shortSide] is what gets shown: a 1080x1920 portrait reel is "1080p" to a
- * person, even though its height is 1920.
- */
-data class VideoTier(val height: Int, val width: Int, val fps: Int, val bytes: Long) {
+data class VideoTier(
+    val height: Int,
+    val width: Int,
+    val fps: Int,
+    val bytes: Long,
+    val vcodec: String?,
+) {
+    /** Portrait video is named by its short side: a 1080×1920 reel is "1080p". */
+    val shortSide: Int get() = if (width in 1 until height) width else height
 
-    val shortSide: Int get() = if (width > 0) minOf(width, height) else height
-
-    /** 60 fps is worth surfacing; 24/25/30 is the unremarkable default. */
     val label: String get() = if (fps > 40) "${shortSide}p$fps" else "${shortSide}p"
-
-    /** Selector key, carrying the real height so portrait video still matches. */
-    val key: String get() = "h$height"
 
     val friendly: String? get() = when {
         shortSide >= 4320 -> "8K"
@@ -33,7 +28,21 @@ data class VideoTier(val height: Int, val width: Int, val fps: Int, val bytes: L
         shortSide >= 720 -> "HD"
         else -> null
     }
+
+    val codecName: String? get() {
+        val v = vcodec?.lowercase() ?: return null
+        return when {
+            v.startsWith("avc") || v.startsWith("h264") -> "H.264"
+            v.startsWith("hev") || v.startsWith("hvc") || v.startsWith("h265") -> "HEVC"
+            v.startsWith("vp09") || v.startsWith("vp9") -> "VP9"
+            v.startsWith("av01") -> "AV1"
+            else -> null
+        }
+    }
 }
+
+/** What the source offers for an audio-only grab, if anything. */
+data class AudioSource(val abrKbps: Int, val bytes: Long)
 
 data class MediaInfo(
     val url: String,
@@ -44,14 +53,18 @@ data class MediaInfo(
     val source: String?,
     val tiers: List<VideoTier>,
     val bestAudioBytes: Long,
+    val m4a: AudioSource?,
+    val opus: AudioSource?,
 ) {
     val hasVideo: Boolean get() = tiers.isNotEmpty()
+    val best: VideoTier? get() = tiers.firstOrNull()
 }
 
 enum class JobState {
     QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED;
 
     val isFinished: Boolean get() = this == COMPLETED || this == FAILED || this == CANCELLED
+    val isActive: Boolean get() = this == RUNNING || this == PAUSED
 }
 
 data class DownloadJob(
@@ -59,27 +72,35 @@ data class DownloadJob(
     val url: String,
     val title: String,
     val source: String,
+    val platform: String?,          // Platform.code, when we recognise the site
     val thumbnail: String?,
+    val durationSec: Int,
     val mode: Mode,
-    /** Selector key: "best", "h1080", or an audio bitrate. */
-    val quality: String,
-    /** What the row shows — "1080p", "320 kbps". */
-    val qualityLabel: String,
+    val quality: String,            // "best", a short side ("720"), or the audio bitrate
+    val qualityLabel: String = "",  // what the sheet showed: "1080p60", "720p"
+    val audioFormat: AudioFormat = AudioFormat.MP3,
+    val expectedBytes: Long = 0,
     val state: JobState = JobState.QUEUED,
-    val progress: Float = 0f,          // 0..1
+    val progress: Float = 0f,       // 0..1, monotonic across the video and audio halves
+    val downloadedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val speedBps: Double = 0.0,
+    val etaSec: Long = 0,
     val statusLine: String = "Waiting",
-    val speed: String = "",
-    val eta: String = "",
     val attempt: Int = 1,
     val filePath: String? = null,
     val error: String? = null,
 ) {
-    /** "YouTube · MP4 1080p" — the meta line every list row shows. */
-    val meta: String get() = buildString {
-        append(source)
-        append(" · ")
-        append(if (mode == Mode.AUDIO) "MP3 $qualityLabel" else "MP4 $qualityLabel")
+    /** "Instagram · MP4 720p" — the meta line under every row. */
+    val formatLabel: String get() = when (mode) {
+        Mode.AUDIO -> when (audioFormat) {
+            AudioFormat.MP3 -> "MP3 ${quality}k"
+            else -> audioFormat.label
+        }
+        Mode.VIDEO -> "MP4 " + qualityLabel.ifBlank { if (quality == "best") "best" else "${quality}p" }
     }
+
+    val meta: String get() = "$source · $formatLabel"
 }
 
 data class LibraryItem(
@@ -90,5 +111,8 @@ data class LibraryItem(
     val isAudio: Boolean,
     val sizeBytes: Long,
     val mimeType: String = "*/*",
-    val addedAt: Long = 0L,
+    val addedAt: Long = 0L,         // seconds
+    val durationSec: Int = 0,
+    val platform: String? = null,
+    val thumbnail: String? = null,
 )
