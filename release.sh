@@ -64,7 +64,7 @@ Grabby $VERSION for Mac — universal build for Apple silicon and Intel ($ARCHS)
 Grabby 2 is the Mac app redesigned to match the Android app: the Darkroom look,
 watch clipboard, a format sheet that always offers the true best (2K, 4K, 8K)
 ranked by resolution then bitrate, pause and resume, a Library, and a layered
-icon that stays visible in macOS's dark and tinted icon styles. It replaces
+icon that stays visible in the dark and tinted macOS icon styles. It replaces
 Media Downloader (1.x); your settings carry over.
 
 ## Recommended install
