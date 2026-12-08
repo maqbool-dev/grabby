@@ -12,10 +12,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-APP_NAME="Media Downloader"
-EXEC_NAME="MediaDownloader"
+APP_NAME="Grabby"
+EXEC_NAME="Grabby"
 BUNDLE_ID="dev.local.mediadownloader"
-VERSION="1.0.0"
+VERSION="2.0.0"
 DEPLOYMENT_TARGET="14.0"
 
 BUILD_DIR="$ROOT/build"
@@ -58,12 +58,35 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
 # --- icon --------------------------------------------------------------------
 
-echo "==> Generating icon"
-ICON_TOOL="$BUILD_DIR/makeicon"
-swiftc -O -sdk "$SDK" -target "$(uname -m)-apple-macos$DEPLOYMENT_TARGET" \
-  "$ROOT/Tools/makeicon.swift" -o "$ICON_TOOL"
-"$ICON_TOOL" "$BUILD_DIR/AppIcon.iconset" >/dev/null
-iconutil -c icns "$BUILD_DIR/AppIcon.iconset" -o "$CONTENTS/Resources/AppIcon.icns"
+# Resources/AppIcon.icon is a layered Icon Composer icon: macOS 26+ draws it
+# correctly in the dark and tinted icon styles too (a flat icon's dark Claw
+# vanishes when tinted). actool also writes a flat .icns for older macOS.
+# Without Xcode, fall back to drawing the flat icon ourselves.
+ICON_NAME_KEY=""
+if xcrun --find actool >/dev/null 2>&1 \
+   && xcrun actool "$ROOT/Resources/AppIcon.icon" --compile "$CONTENTS/Resources" \
+        --platform macosx --minimum-deployment-target "$DEPLOYMENT_TARGET" --app-icon AppIcon \
+        --output-partial-info-plist "$BUILD_DIR/icon-partial.plist" >/dev/null 2>&1 \
+   && [[ -f "$CONTENTS/Resources/Assets.car" ]]; then
+  echo "==> Compiled layered icon"
+  ICON_NAME_KEY="<key>CFBundleIconName</key>              <string>AppIcon</string>"
+else
+  echo "==> Generating icon (flat; install Xcode for the layered one)"
+  ICON_TOOL="$BUILD_DIR/makeicon"
+  swiftc -O -sdk "$SDK" -target "$(uname -m)-apple-macos$DEPLOYMENT_TARGET" \
+    "$ROOT/Tools/makeicon.swift" -o "$ICON_TOOL"
+  "$ICON_TOOL" "$BUILD_DIR/AppIcon.iconset" >/dev/null
+  iconutil -c icns "$BUILD_DIR/AppIcon.iconset" -o "$CONTENTS/Resources/AppIcon.icns"
+fi
+
+# --- fonts and texture -------------------------------------------------------
+
+# Shared with the Android app so the two stay one design.
+RES="$ROOT/android/app/src/main/res"
+echo "==> Copying fonts and grain"
+mkdir -p "$CONTENTS/Resources/Fonts"
+cp "$RES"/font/*.ttf "$CONTENTS/Resources/Fonts/"
+cp "$RES/drawable-nodpi/grain.png" "$CONTENTS/Resources/grain.png"
 
 # --- compile -----------------------------------------------------------------
 
@@ -103,6 +126,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key>            <string>$BUNDLE_ID</string>
     <key>CFBundleExecutable</key>            <string>$EXEC_NAME</string>
     <key>CFBundleIconFile</key>              <string>AppIcon</string>
+    $ICON_NAME_KEY
     <key>CFBundlePackageType</key>           <string>APPL</string>
     <key>CFBundleShortVersionString</key>    <string>$VERSION</string>
     <key>CFBundleVersion</key>               <string>$VERSION</string>
@@ -111,6 +135,13 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key>     <string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key>       <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key> <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>       <string>$BUNDLE_ID</string>
+            <key>CFBundleURLSchemes</key>    <array><string>grabby</string></array>
+        </dict>
+    </array>
     <key>NSDownloadsFolderUsageDescription</key>
     <string>Saves the videos and audio files you download.</string>
     <key>NSDocumentsFolderUsageDescription</key>
@@ -136,7 +167,7 @@ echo "==> Built $APP_DIR"
 
 if [[ "$INSTALL_AFTER" -eq 1 ]]; then
   echo "==> Installing to /Applications"
-  rm -rf "/Applications/$APP_NAME.app"
+  rm -rf "/Applications/$APP_NAME.app" "/Applications/Media Downloader.app"
   cp -R "$APP_DIR" "/Applications/$APP_NAME.app"
   APP_DIR="/Applications/$APP_NAME.app"
 fi

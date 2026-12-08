@@ -72,19 +72,25 @@ struct RawInfo: Decodable {
 /// One selectable video resolution, derived from the formats yt-dlp reported.
 struct VideoTier: Identifiable, Hashable {
     let height: Int
+    let width: Int
     let fps: Double?
     let estimatedBytes: Int64?
+    /// The codec a Prefer-MP4 download will actually get at this size.
+    let vcodec: String?
 
-    var id: Int { height }
+    /// Portrait video is named by its short side: a 1080×1920 reel is "1080p".
+    var shortSide: Int { width > 0 && width < height ? width : height }
+
+    var id: Int { shortSide }
 
     var label: String {
         let rounded = fps.map { Int($0.rounded()) } ?? 0
         // Only surface high frame rates; 24/25/30 is the unremarkable default.
-        return rounded > 40 ? "\(height)p\(rounded)" : "\(height)p"
+        return rounded > 40 ? "\(shortSide)p\(rounded)" : "\(shortSide)p"
     }
 
     var friendlyName: String? {
-        switch height {
+        switch shortSide {
         case 4320...: return "8K"
         case 2160..<4320: return "4K"
         case 1440..<2160: return "2K"
@@ -93,6 +99,21 @@ struct VideoTier: Identifiable, Hashable {
         default: return nil
         }
     }
+
+    var codecName: String? {
+        guard let v = vcodec?.lowercased() else { return nil }
+        if v.hasPrefix("avc") || v.hasPrefix("h264") { return "H.264" }
+        if v.hasPrefix("hev") || v.hasPrefix("hvc") { return "HEVC" }
+        if v.hasPrefix("vp09") || v.hasPrefix("vp9") { return "VP9" }
+        if v.hasPrefix("av01") { return "AV1" }
+        return nil
+    }
+}
+
+/// What the source offers for an audio-only grab, if anything.
+struct AudioSource: Hashable {
+    let abrKbps: Int
+    let bytes: Int64?
 }
 
 struct MediaInfo: Identifiable {
@@ -107,9 +128,17 @@ struct MediaInfo: Identifiable {
     let playlistCount: Int
     let tiers: [VideoTier]
     let hasVideoStreams: Bool
+    /// Present only when the source has that stream, so it can be rewrapped
+    /// rather than re-encoded.
+    let m4a: AudioSource?
+    let opus: AudioSource?
 
     /// The URL the user actually pasted — what we hand back to yt-dlp for the download.
     let requestedURL: String
+
+    var platform: Platform? { Platform.from(extractor: sourceName) }
+    var best: VideoTier? { tiers.first }
+    var portrait: Bool { best.map { $0.width > 0 && $0.width < $0.height } ?? false }
 
     var subtitle: String {
         var parts: [String] = []
@@ -239,8 +268,17 @@ struct DownloadRequest {
     /// Downloads need the signed-in session as much as metadata does — without
     /// it a site may serve URLs that stop partway through a large file.
     var cookies: CookieSource
+    /// Portrait sources are filtered on width, landscape on height: a 720×1280
+    /// reel has height 1280, so [height<=720] would skip it entirely.
+    var portrait: Bool
+    var fileNames: String
+    /// What the sheet showed ("1080p60", "MP3 320k") and how big it said.
+    var qualityLabel: String
+    var expectedBytes: Int64
 
-    // Carried through for the queue row's display only.
+    // Carried through for display and the Library only.
+    var platform: Platform?
+    var durationSec: Double?
     var displayTitle: String
     var displaySubtitle: String
     var thumbnailURL: URL?

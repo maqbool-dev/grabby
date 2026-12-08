@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# One-shot installer for Media Downloader.
+# One-shot installer for Grabby.
 #
 #   ./install.sh
 #
@@ -14,8 +14,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_NAME="Media Downloader"
+APP_NAME="Grabby"
 DEST="/Applications/$APP_NAME.app"
+# Grabby 1.x was called Media Downloader; replace it rather than leave two.
+OLD_DEST="/Applications/Media Downloader.app"
 
 bold()  { printf "\033[1m%s\033[0m\n" "$*"; }
 step()  { printf "\033[1;34m==>\033[0m %s\n" "$*"; }
@@ -84,6 +86,12 @@ if [[ -d "$DEST" ]]; then
   rm -rf "$DEST"
 else
   step "Installing to /Applications"
+fi
+
+if [[ -d "$OLD_DEST" ]]; then
+  step "Removing the old Media Downloader app (your settings carry over)"
+  osascript -e 'quit app "Media Downloader"' >/dev/null 2>&1 || true
+  rm -rf "$OLD_DEST"
 fi
 
 cp -R "$BUILT" "$DEST"

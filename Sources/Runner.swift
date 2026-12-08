@@ -260,12 +260,30 @@ enum Runner {
 
 enum Pretty {
 
+    /// The design's style: "0.9 MB", "12.4 MB", "212 MB", "1.4 GB".
     static func bytes(_ value: Int64?) -> String {
         guard let value, value > 0 else { return "—" }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowedUnits = [.useMB, .useGB, .useKB]
-        return formatter.string(fromByteCount: value)
+        let mb = Double(value) / 1_048_576
+        switch mb {
+        case ..<0.1: return String(format: "%.0f KB", Double(value) / 1024)
+        case ..<100: return String(format: "%.1f MB", mb)
+        case ..<1024: return String(format: "%.0f MB", mb)
+        default: return String(format: "%.1f GB", mb / 1024)
+        }
+    }
+
+    /// Both sides in the total's unit: "4.7 / 12.4 MB", "162 / 228 MB".
+    static func progress(_ done: Int64, _ total: Int64) -> String {
+        guard total > 0 else { return bytes(done) }
+        let totalText = bytes(total)
+        let mb = Double(total) / 1_048_576
+        let d = Double(done) / 1_048_576
+        if mb >= 1024 { return String(format: "%.1f / %@", d / 1024, totalText) }
+        return String(format: mb >= 100 ? "%.0f / %@" : "%.1f / %@", d, totalText)
+    }
+
+    static func rate(_ bytesPerSecond: Double) -> String {
+        bytesPerSecond > 0 ? String(format: "%.1f MB/s", bytesPerSecond / 1_000_000) : ""
     }
 
     static func speed(_ bytesPerSecond: Double?) -> String {

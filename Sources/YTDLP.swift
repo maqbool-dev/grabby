@@ -92,6 +92,7 @@ enum YTDLP {
 
         let isPlaylist = (info.type == "playlist" || info.type == "multi_video")
         var tiers = videoTiers(from: info.formats)
+        var formats = info.formats
         var thumbnail = info.thumbnail
         var duration = info.duration
 
@@ -101,6 +102,7 @@ enum YTDLP {
            let entryURL = first.url ?? first.webpageURL {
             if let detail = try? await probeSingle(url: entryURL, tool: tool, cookies: cookies) {
                 tiers = videoTiers(from: detail.formats)
+                formats = detail.formats
                 thumbnail = thumbnail ?? detail.thumbnail
                 duration = duration ?? detail.duration
             }
@@ -121,6 +123,8 @@ enum YTDLP {
             playlistCount: count,
             tiers: tiers,
             hasVideoStreams: !tiers.isEmpty,
+            m4a: audioSource(formats) { $0.ext == "m4a" || ($0.acodec ?? "").hasPrefix("mp4a") },
+            opus: audioSource(formats) { ($0.acodec ?? "").hasPrefix("opus") },
             requestedURL: url)
     }
 
@@ -140,38 +144,65 @@ enum YTDLP {
     }
 
     /// Collapses the format list into one entry per resolution, keeping the
-    /// largest estimated size so the UI can show a rough download size.
+    /// largest estimated size so the UI can show a rough download size. Grouped by
+    /// the short side so a portrait and a landscape encode of one quality merge.
     private static func videoTiers(from formats: [RawFormat]?) -> [VideoTier] {
         guard let formats else { return [] }
 
         let bestAudioBytes = formats
             .filter { $0.hasAudio && !$0.hasVideo }
             .compactMap(\.bytes)
-            .max()
+            .max() ?? 0
 
-        var byHeight: [Int: VideoTier] = [:]
-        for format in formats where format.hasVideo {
-            guard let height = format.height, height > 0 else { continue }
-            // Progressive formats already include audio; adaptive ones need it added.
-            let audioBytes = format.hasAudio ? 0 : (bestAudioBytes ?? 0)
-            let total = format.bytes.map { $0 + audioBytes }
-
-            if let existing = byHeight[height] {
-                let keepFPS = max(existing.fps ?? 0, format.fps ?? 0)
-                let keepBytes = max(existing.estimatedBytes ?? 0, total ?? 0)
-                byHeight[height] = VideoTier(
-                    height: height,
-                    fps: keepFPS > 0 ? keepFPS : nil,
-                    estimatedBytes: keepBytes > 0 ? keepBytes : nil)
-            } else {
-                byHeight[height] = VideoTier(
-                    height: height, fps: format.fps, estimatedBytes: total)
-            }
+        let video = formats.filter { $0.hasVideo && ($0.height ?? 0) > 0 }
+        let groups = Dictionary(grouping: video) { f -> Int in
+            let h = f.height ?? 0, w = f.width ?? 0
+            return w > 0 ? min(w, h) : h
         }
-        return byHeight.values.sorted { $0.height > $1.height }
+        return groups.values.map { group in
+            let biggest = group.max { ($0.bytes ?? 0) < ($1.bytes ?? 0) } ?? group[0]
+            let h264 = group.first { ($0.vcodec ?? "").hasPrefix("avc") }
+            let progressive = group.contains { $0.hasAudio }
+            let bytes = biggest.bytes.map { $0 + (progressive ? 0 : bestAudioBytes) }
+            let fps = group.compactMap(\.fps).max()
+            return VideoTier(
+                height: biggest.height ?? 0,
+                width: biggest.width ?? 0,
+                fps: fps,
+                estimatedBytes: bytes.flatMap { $0 > 0 ? $0 : nil },
+                vcodec: (h264 ?? biggest).vcodec)
+        }
+        .sorted { $0.shortSide > $1.shortSide }
+    }
+
+    /// The best audio-only stream matching [match], if the source has one.
+    private static func audioSource(_ formats: [RawFormat]?, _ match: (RawFormat) -> Bool) -> AudioSource? {
+        guard let formats else { return nil }
+        let candidates = formats.filter { $0.hasAudio && !$0.hasVideo && match($0) }
+        guard let best = candidates.max(by: { ($0.abr ?? 0) < ($1.abr ?? 0) }) else { return nil }
+        return AudioSource(abrKbps: Int((best.abr ?? 0).rounded()), bytes: best.bytes)
     }
 
     // MARK: - Building the download command
+
+    /**
+     * How yt-dlp ranks the streams it may pick. Its default puts codec ahead of
+     * bitrate, so at equal resolution a lean AV1 encode beats a richer VP9 or
+     * H.264 one. Here, after keeping the original-language track and the
+     * site's own quality ranking, it is resolution, then frame rate, then the
+     * most video bits; for audio, the most channels and then the most bits.
+     */
+    static let formatSort = ["-S", "lang,quality,res,fps,hdr:12,vbr,channels,abr"]
+
+    /// The browser's cookie store couldn't be read, as opposed to the site
+    /// refusing the request.
+    static func isCookieFailure(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("cookies database") || t.contains("failed to decrypt")
+            || t.contains("could not copy") && t.contains("cookie")
+            || (t.contains("cookie") && (t.contains("not permitted") || t.contains("permission denied")
+                                         || t.contains("keyring") || t.contains("keychain")))
+    }
 
     static func downloadArguments(
         for request: DownloadRequest, ffmpeg: String?
@@ -191,7 +222,7 @@ enum YTDLP {
             "--socket-timeout", "20",
             "--embed-metadata",
             "-P", request.destination,
-        ] + youtubeClientArgs
+        ] + youtubeClientArgs + formatSort
 
         if let ffmpeg {
             // Point at the directory: yt-dlp needs ffprobe alongside ffmpeg.
@@ -203,7 +234,7 @@ enum YTDLP {
         }
 
         arguments += request.wholePlaylist ? ["--yes-playlist"] : ["--no-playlist"]
-        arguments += ["-o", outputTemplate(playlist: request.wholePlaylist)]
+        arguments += ["-o", outputTemplate(request.fileNames, playlist: request.wholePlaylist)]
 
         switch request.kind {
         case .video:
@@ -216,11 +247,13 @@ enum YTDLP {
             }
 
         case .audio:
-            arguments += [
-                "-f", "bestaudio/best",
-                "-x",
-                "--audio-format", request.audioFormat.rawValue,
-            ]
+            let selector: String
+            switch request.audioFormat {
+            case .m4a: selector = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best"
+            case .opus: selector = "bestaudio[acodec^=opus]/bestaudio/best"
+            default: selector = "bestaudio/best"
+            }
+            arguments += ["-f", selector, "-x", "--audio-format", request.audioFormat.rawValue]
             if request.audioFormat.supportsBitrate {
                 arguments += ["--audio-quality", request.audioBitrate.rawValue]
             }
@@ -234,40 +267,42 @@ enum YTDLP {
     }
 
     private static func videoSelectorArguments(_ request: DownloadRequest) -> [String] {
+        let axis = request.portrait ? "width" : "height"
+        let cap: String
         switch request.quality {
-        case .best:
-            if request.preferMP4 {
-                // Restrict to H.264 + AAC so the result plays anywhere, at the cost
-                // of the very highest resolutions on some sources.
-                return [
-                    "-f", "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
-                    "--merge-output-format", "mp4",
-                ]
-            }
-            // Truly the best streams available; MKV is the fallback container when
-            // the winning codecs will not fit in MP4.
-            return ["-f", "bv*+ba/b", "--merge-output-format", "mp4/mkv"]
-
-        case .height(let limit):
-            if request.preferMP4 {
-                return [
-                    "-f", "bv*[height<=\(limit)][vcodec^=avc1]+ba[acodec^=mp4a]/"
-                        + "bv*[height<=\(limit)][ext=mp4]+ba[ext=m4a]/"
-                        + "bv*[height<=\(limit)]+ba/b[height<=\(limit)]/b",
-                    "--merge-output-format", "mp4",
-                ]
-            }
+        case .best: cap = ""
+        case .height(let limit): cap = "[\(axis)<=\(limit)]"
+        }
+        if request.preferMP4 {
+            // H.264 + AAC plays anywhere, at the cost of the very highest
+            // resolutions on sources that only offer VP9/AV1 up there.
             return [
-                "-f", "bv*[height<=\(limit)]+ba/b[height<=\(limit)]/b",
-                "--merge-output-format", "mp4/mkv",
+                "-f", "bv*\(cap)[vcodec^=avc1]+ba[acodec^=mp4a]/bv*\(cap)[ext=mp4]+ba[ext=m4a]/"
+                    + "bv*\(cap)+ba/b\(cap)/b",
+                "--merge-output-format", "mp4",
             ]
         }
+        // Truly the best streams; MKV is the fallback container when the
+        // winning codecs will not fit in MP4.
+        return ["-f", "bv*\(cap)+ba/b\(cap)/b", "--merge-output-format", "mp4/mkv"]
     }
 
-    private static func outputTemplate(playlist: Bool) -> String {
-        playlist
-            ? "%(playlist_title,playlist_id,playlist)s/%(playlist_index)03d - %(title).150B [%(id)s].%(ext)s"
-            : "%(title).200B [%(id)s].%(ext)s"
+    static let fileNameChoices = [
+        "{title} – {uploader}", "{uploader} – {title}", "{title}", "{title} [{id}]",
+    ]
+
+    /// Maps the Settings choice to a yt-dlp output template.
+    static func outputTemplate(_ choice: String, playlist: Bool) -> String {
+        let name: String
+        switch choice {
+        case "{title}": name = "%(title).150B"
+        case "{uploader} – {title}": name = "%(uploader,channel|unknown).60B – %(title).120B"
+        case "{title} [{id}]": name = "%(title).150B [%(id)s]"
+        default: name = "%(title).120B – %(uploader,channel|unknown).60B"
+        }
+        return playlist
+            ? "%(playlist_title,playlist_id,playlist)s/%(playlist_index)03d - \(name).%(ext)s"
+            : "\(name).%(ext)s"
     }
 
     // MARK: - Interpreting output

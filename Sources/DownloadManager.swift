@@ -8,6 +8,7 @@ final class DownloadJob: ObservableObject, Identifiable {
         case queued
         case running
         case processing
+        case paused
         case completed
         case failed
         case cancelled
@@ -15,15 +16,22 @@ final class DownloadJob: ObservableObject, Identifiable {
         var isFinished: Bool {
             switch self {
             case .completed, .failed, .cancelled: return true
-            case .queued, .running, .processing: return false
+            case .queued, .running, .processing, .paused: return false
             }
         }
+
+        var isActive: Bool { self == .running || self == .processing || self == .paused }
     }
 
     let id = UUID()
     let request: DownloadRequest
 
-    @Published var state: State = .queued
+    @Published var state: State = .queued {
+        didSet { if state != oldValue { onStateChange?() } }
+    }
+    /// The manager's lists and badge group jobs by state, so it re-renders on
+    /// state changes (not on every progress tick).
+    var onStateChange: (() -> Void)?
     @Published var fraction: Double = 0
     @Published var statusLine = "Queued"
     @Published var detailLine = ""
@@ -32,6 +40,14 @@ final class DownloadJob: ObservableObject, Identifiable {
 
     /// Progress is indeterminate until the server tells us a total size.
     @Published var hasKnownSize = false
+
+    @Published var speed: Double = 0          // bytes/s
+    @Published var eta: Double = 0            // seconds
+    @Published var downloadedBytes: Int64 = 0
+    @Published var totalBytes: Int64 = 0
+
+    /// Pausing kills yt-dlp; this says the kill was a pause, not a cancel.
+    var pauseRequested = false
 
     var process: ManagedProcess?
     /// Set by the manager so a retry waiting between attempts still stops.
@@ -61,6 +77,10 @@ final class DownloadJob: ObservableObject, Identifiable {
             .joined(separator: "\n")
             .lowercased()
         return Self.transientMarkers.contains { haystack.contains($0) }
+    }
+
+    var failureIsCookieStore: Bool {
+        YTDLP.isCookieFailure((recentStderr + [errorText ?? ""]).joined(separator: "\n"))
     }
 
     init(request: DownloadRequest) {
@@ -154,6 +174,10 @@ final class DownloadJob: ObservableObject, Identifiable {
 
         fraction = max(progressFloor, overall)
         progressFloor = fraction
+        speed = update.speed ?? 0
+        eta = update.eta ?? 0
+        downloadedBytes = update.downloadedBytes ?? downloadedBytes
+        totalBytes = update.totalBytes ?? totalBytes
 
         var parts: [String] = []
         if let done = update.downloadedBytes {
@@ -202,6 +226,13 @@ final class DownloadJob: ObservableObject, Identifiable {
     }
 
     func finish(exitCode: Int32, cancelled: Bool) {
+        speed = 0
+        if cancelled && pauseRequested {
+            state = .paused
+            statusLine = "Paused"
+            detailLine = ""
+            return
+        }
         if cancelled {
             state = .cancelled
             statusLine = "Cancelled"
@@ -248,6 +279,32 @@ final class DownloadManager: ObservableObject {
 
     @Published private(set) var jobs: [DownloadJob] = []
 
+    /// Combined MB/s, one sample a second; the Downloads graph draws these.
+    @Published private(set) var throughput: [Double] = Array(repeating: 0, count: 24)
+    @Published var toast: String?
+
+    let library = Library()
+    private var sampler: Timer?
+
+    init() {
+        sampler = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sample() }
+        }
+        if !prefs.importedLegacyLibrary {
+            library.importLegacy(from: prefs.destination)
+            prefs.importedLegacyLibrary = true
+        }
+    }
+
+    private func sample() {
+        let mbps = jobs.filter { $0.state == .running }.reduce(0) { $0 + $1.speed } / 1_000_000
+        throughput.append(mbps)
+        if throughput.count > 24 { throughput.removeFirst(throughput.count - 24) }
+    }
+
+    /// Queued, running and paused — what the Downloads badge counts.
+    var badgeCount: Int { jobs.filter { !$0.state.isFinished }.count }
+
     /// How many times to re-run yt-dlp from scratch when a download is refused.
     static let maxAttempts = 4
 
@@ -264,10 +321,17 @@ final class DownloadManager: ObservableObject {
     var hasFinishedJobs: Bool { jobs.contains { $0.state.isFinished } }
 
     func enqueue(_ request: DownloadRequest) {
-        let job = DownloadJob(request: request)
+        let job = track(DownloadJob(request: request))
         jobs.insert(job, at: 0)
         pump()
     }
+
+    private func track(_ job: DownloadJob) -> DownloadJob {
+        job.onStateChange = { [weak self] in self?.objectWillChange.send() }
+        return job
+    }
+
+    func clearToast() { toast = nil }
 
     func cancel(_ job: DownloadJob) {
         // Flagged as well as signalled, so a job waiting between retry attempts
@@ -282,6 +346,30 @@ final class DownloadManager: ObservableObject {
         job.process?.cancel()
     }
 
+    /// yt-dlp can't pause, so this stops it and keeps its .part file; resume
+    /// runs the same command again and yt-dlp picks the partial file up.
+    func pause(_ job: DownloadJob) {
+        job.pauseRequested = true
+        if job.state == .queued {
+            job.state = .paused
+            job.statusLine = "Paused"
+            return
+        }
+        job.process?.cancel()
+    }
+
+    func resume(_ job: DownloadJob) {
+        guard job.state == .paused else { return }
+        job.pauseRequested = false
+        job.cancelRequested = false
+        job.state = .queued
+        job.statusLine = "Waiting"
+        pump()
+    }
+
+    func pauseAll() { jobs.filter { $0.state == .queued || $0.state == .running || $0.state == .processing }.forEach(pause) }
+    func resumeAll() { jobs.filter { $0.state == .paused }.forEach(resume) }
+
     func remove(_ job: DownloadJob) {
         if !job.state.isFinished { job.process?.cancel() }
         jobs.removeAll { $0.id == job.id }
@@ -292,7 +380,7 @@ final class DownloadManager: ObservableObject {
     }
 
     func retry(_ job: DownloadJob) {
-        let fresh = DownloadJob(request: job.request)
+        let fresh = track(DownloadJob(request: job.request))
         if let index = jobs.firstIndex(where: { $0.id == job.id }) {
             jobs[index] = fresh
         } else {
@@ -321,7 +409,11 @@ final class DownloadManager: ObservableObject {
             atPath: job.request.destination, withIntermediateDirectories: true)
 
         let ffmpeg = YTDLP.ffmpegPath(preferring: prefs.ffmpegOverride)
-        let arguments = YTDLP.downloadArguments(for: job.request, ffmpeg: ffmpeg)
+        var request = job.request
+        if CookieStatus.shared.unreadable.contains(request.cookies) { request.cookies = .none }
+        let firstArguments = YTDLP.downloadArguments(for: request, ffmpeg: ffmpeg)
+        let withoutCookies = YTDLP.downloadArguments(for: { var r = request; r.cookies = .none; return r }(), ffmpeg: ffmpeg)
+        let usedCookies = request.cookies
 
         job.state = .running
         job.statusLine = "Starting…"
@@ -332,6 +424,7 @@ final class DownloadManager: ObservableObject {
             var launchError: String?
             var cancelled = false
             var attempt = 1
+            var arguments = firstArguments
 
             while true {
                 let process = ManagedProcess(executable: tool, arguments: arguments)
@@ -355,7 +448,7 @@ final class DownloadManager: ObservableObject {
                     break
                 }
 
-                let stopRequested = await MainActor.run { job.cancelRequested }
+                let stopRequested = await MainActor.run { job.cancelRequested || job.pauseRequested }
                 if process.wasCancelled || stopRequested {
                     cancelled = true
                     break
@@ -364,6 +457,15 @@ final class DownloadManager: ObservableObject {
 
                 // Let the queued output handlers land before judging the failure.
                 try? await Task.sleep(nanoseconds: 200_000_000)
+
+                // The browser refused its cookie store: carry on without it,
+                // and don't count that against the retry budget.
+                let cookieTrouble = await MainActor.run { job.failureIsCookieStore }
+                if cookieTrouble, arguments != withoutCookies {
+                    await MainActor.run { CookieStatus.shared.markUnreadable(usedCookies) }
+                    arguments = withoutCookies
+                    continue
+                }
 
                 let worthRetrying = await MainActor.run { job.failureLooksTransient }
                 guard worthRetrying, attempt < Self.maxAttempts else { break }
@@ -377,7 +479,7 @@ final class DownloadManager: ObservableObject {
                 }
                 try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
 
-                let stopped = await MainActor.run { job.cancelRequested }
+                let stopped = await MainActor.run { job.cancelRequested || job.pauseRequested }
                 if stopped {
                     cancelled = true
                     break
@@ -391,8 +493,10 @@ final class DownloadManager: ObservableObject {
                     job.fail(launchError)
                 } else {
                     job.finish(exitCode: exitCode, cancelled: cancelled)
-                    if job.state == .completed && self.prefs.playSoundOnFinish {
-                        NSSound(named: "Glass")?.play()
+                    if job.state == .completed {
+                        job.producedFiles.forEach { self.library.add(path: $0, request: job.request) }
+                        self.toast = "Saved to \((job.request.destination as NSString).abbreviatingWithTildeInPath)"
+                        if self.prefs.playSoundOnFinish { NSSound(named: "Glass")?.play() }
                     }
                 }
                 job.process = nil

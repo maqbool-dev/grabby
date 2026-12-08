@@ -24,48 +24,54 @@ func renderIcon(pixels: Int) -> Data? {
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     NSGraphicsContext.current?.imageInterpolation = .high
+    NSGraphicsContext.current?.shouldAntialias = true
 
-    // macOS icons leave a margin and use a continuous-corner rounded square.
-    let inset = size * 0.085
-    let body = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
-    let corner = size * 0.2237
-    let squircle = NSBezierPath(roundedRect: body, xRadius: corner, yRadius: corner)
+    // Apple's icon grid: an 824-unit body centred on a 1024 canvas.
+    let unit = size / 1024
+    let body = NSRect(x: 100 * unit, y: 100 * unit, width: 824 * unit, height: 824 * unit)
+    let squircle = NSBezierPath(roundedRect: body, xRadius: 185 * unit, yRadius: 185 * unit)
 
-    let gradient = NSGradient(colors: [
-        NSColor(srgbRed: 0.38, green: 0.29, blue: 0.93, alpha: 1),
-        NSColor(srgbRed: 0.60, green: 0.31, blue: 0.93, alpha: 1),
-    ])
-    gradient?.draw(in: squircle, angle: -90)
+    // The drop shadow every macOS icon sits on.
+    NSGraphicsContext.saveGraphicsState()
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor(white: 0, alpha: 0.35)
+    shadow.shadowOffset = NSSize(width: 0, height: -10 * unit)
+    shadow.shadowBlurRadius = 18 * unit
+    shadow.set()
+    let lime = NSColor(srgbRed: 0xD4 / 255.0, green: 0xFF / 255.0, blue: 0x3F / 255.0, alpha: 1)
+    lime.setFill()
+    squircle.fill()
+    NSGraphicsContext.restoreGraphicsState()
 
-    // Thin light rim so the icon keeps definition on dark backgrounds.
-    NSColor(white: 1, alpha: 0.18).setStroke()
-    squircle.lineWidth = max(1, size * 0.006)
-    squircle.stroke()
+    // A faint top sheen keeps the flat lime from reading as a sticker.
+    NSGradient(colors: [NSColor(white: 1, alpha: 0.16), NSColor(white: 1, alpha: 0)])?
+        .draw(in: squircle, angle: -90)
 
-    NSColor.white.setFill()
+    // The Claw, from the logo sheet: a 120-unit box (y down), mark dropped 13.5.
+    let s = body.width / 120
+    func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+        NSPoint(x: body.minX + x * s, y: body.maxY - (y + 13.5) * s)
+    }
+    let ink = NSColor(srgbRed: 0x0C / 255.0, green: 0x0C / 255.0, blue: 0x0E / 255.0, alpha: 1)
+    ink.setStroke()
+    ink.setFill()
 
-    // Downward arrow: stem, then head.
-    let stem = NSRect(
-        x: size * 0.455, y: size * 0.455,
-        width: size * 0.09, height: size * 0.28)
-    NSBezierPath(
-        roundedRect: stem, xRadius: size * 0.045, yRadius: size * 0.045
-    ).fill()
+    let arms = NSBezierPath()
+    arms.lineWidth = 9 * s
+    arms.lineCapStyle = .round
+    arms.lineJoinStyle = .round
+    arms.move(to: p(60, 16)); arms.line(to: p(60, 38))
+    arms.move(to: p(45, 38)); arms.line(to: p(75, 38))
+    arms.move(to: p(47, 38)); arms.line(to: p(30, 53)); arms.line(to: p(37, 77))
+    arms.move(to: p(73, 38)); arms.line(to: p(90, 53)); arms.line(to: p(83, 77))
+    arms.stroke()
 
-    let head = NSBezierPath()
-    head.move(to: NSPoint(x: size * 0.365, y: size * 0.475))
-    head.line(to: NSPoint(x: size * 0.635, y: size * 0.475))
-    head.line(to: NSPoint(x: size * 0.500, y: size * 0.320))
-    head.close()
-    head.fill()
-
-    // Tray line underneath.
-    let tray = NSRect(
-        x: size * 0.315, y: size * 0.235,
-        width: size * 0.370, height: size * 0.055)
-    NSBezierPath(
-        roundedRect: tray, xRadius: size * 0.027, yRadius: size * 0.027
-    ).fill()
+    let gem = NSBezierPath()
+    gem.move(to: p(48, 55)); gem.line(to: p(72, 55)); gem.line(to: p(60, 72)); gem.close()
+    gem.lineWidth = 6 * s
+    gem.lineJoinStyle = .round
+    gem.fill()
+    gem.stroke()
 
     return rep.representation(using: .png, properties: [:])
 }

@@ -2,13 +2,13 @@
 #
 # Builds a universal app, packages it as a DMG, and publishes a GitHub release.
 #
-#   ./release.sh v1.0.0
-#   ./release.sh v1.0.0 --dmg-only    build the DMG without publishing
+#   ./release.sh mac-v2.0.0
+#   ./release.sh mac-v2.0.0 --dmg-only    build the DMG without publishing
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_NAME="Media Downloader"
+APP_NAME="Grabby"
 REPO="maqbool-dev/grabby"
 
 TAG="${1:-}"
@@ -16,9 +16,9 @@ TAG="${1:-}"
 DMG_ONLY=0
 [[ "${2:-}" == "--dmg-only" ]] && DMG_ONLY=1
 
-VERSION="${TAG#v}"
+VERSION="${TAG##*v}"
 DIST="$ROOT/dist"
-DMG="$DIST/Media-Downloader-$VERSION.dmg"
+DMG="$DIST/Grabby-$VERSION.dmg"
 
 step() { printf "\033[1;34m==>\033[0m %s\n" "$*"; }
 
@@ -29,7 +29,7 @@ step "Building universal app"
 APP="$ROOT/build/$APP_NAME.app"
 [[ -d "$APP" ]] || { echo "build failed" >&2; exit 1; }
 
-ARCHS="$(lipo -archs "$APP/Contents/MacOS/MediaDownloader")"
+ARCHS="$(lipo -archs "$APP/Contents/MacOS/Grabby")"
 step "Architectures: $ARCHS"
 
 # --- package -----------------------------------------------------------------
@@ -59,16 +59,22 @@ fi
 
 step "Publishing release $TAG"
 NOTES="$(cat <<NOTE
-Universal build for Apple silicon and Intel Macs ($ARCHS).
+Grabby $VERSION for Mac — universal build for Apple silicon and Intel ($ARCHS).
+
+Grabby 2 is the Mac app redesigned to match the Android app: the Darkroom look,
+watch clipboard, a format sheet that always offers the true best (2K, 4K, 8K)
+ranked by resolution then bitrate, pause and resume, a Library, and a layered
+icon that stays visible in macOS's dark and tinted icon styles. It replaces
+Media Downloader (1.x); your settings carry over.
 
 ## Recommended install
 
 \`\`\`bash
-gh repo clone $REPO && cd grabby && ./install.sh
+git clone https://github.com/$REPO && cd grabby && ./install.sh
 \`\`\`
 
 This installs \`yt-dlp\` and \`ffmpeg\` if they are missing, builds the app on
-your machine, and puts it in /Applications.
+your machine, puts it in /Applications and removes the old Media Downloader.
 
 ## Using the DMG instead
 

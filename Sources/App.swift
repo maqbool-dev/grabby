@@ -2,27 +2,45 @@ import AppKit
 import SwiftUI
 
 @main
-struct MediaDownloaderApp: App {
+struct GrabbyApp: App {
 
     @StateObject private var prefs = Prefs.shared
     @StateObject private var downloads = DownloadManager()
+    @StateObject private var clipboard = ClipboardWatcher()
+    @StateObject private var model = AppModel()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    init() {
+        GFont.register()
+    }
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        Window("Grabby", id: "main") {
+            RootView()
                 .environmentObject(prefs)
                 .environmentObject(downloads)
-                .frame(minWidth: 720, minHeight: 560)
+                .environmentObject(clipboard)
+                .environmentObject(model)
+                .frame(minWidth: 840, minHeight: 640)
+                .onAppear { clipboard.start() }
         }
-        .defaultSize(width: 860, height: 700)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1040, height: 780)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
-        }
-
-        Settings {
-            SettingsView().environmentObject(prefs)
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.tab = .settings }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("Grab Link from Clipboard") {
+                    model.tab = .home
+                    model.pasteAndFetch()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+            }
         }
     }
 }
